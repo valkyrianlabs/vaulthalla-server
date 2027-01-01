@@ -4,11 +4,12 @@ import React, { useEffect, useRef, useState } from 'react'
 import { api } from '@/lib/session'
 import { ceremonyMessage, creationOptionsFromJson, registrationToJson, webauthnSupported, type CredentialLike } from '@/lib/webauthn'
 import { Button } from '@/components/ui/Button'
+import { CopyButton } from '@/components/ui/Copy'
 import { Field, Input } from '@/components/ui/Field'
 import { Checkbox } from '@/components/ui/Choice'
 import { InlineError } from '@/components/ui/State'
 import { QrCode } from '@/components/ui/QrCode'
-import { CopyIcon, DownloadIcon, KeyIcon } from '@/components/ui/icons'
+import { DownloadIcon, KeyIcon } from '@/components/ui/icons'
 import { PASSKEY_HINT, PASSKEY_LABEL } from '@/models/mfa'
 import type { WebSocketCommandMap } from '@/util/webSocketCommands'
 
@@ -189,10 +190,7 @@ export const RecoveryCodes = ({
         ))}
       </ol>
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" onClick={() => void navigator.clipboard?.writeText(text)}>
-          <CopyIcon aria-hidden />
-          Copy
-        </Button>
+        <CopyButton text={text} />
         <Button size="sm" onClick={download}>
           <DownloadIcon aria-hidden />
           Download

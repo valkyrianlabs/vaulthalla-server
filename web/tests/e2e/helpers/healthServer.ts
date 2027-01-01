@@ -186,10 +186,12 @@ interface State {
   // The vaults this account may open.
   vaults: Obj[]
   details: Record<string, Obj>
+  // How long the answer to a command takes, in milliseconds.
+  delay: Record<string, number>
 }
 
 export const start = async (page: Page, role: string[], over: Partial<State> = {}, path = '/health') => {
-  const state: State = { findings: [], silences: [], sessions: 6, layout: {}, down: false, hold: false, trends: true, events: true, drilldown: false, young: false, stalled: 0, changes: [], omitted: [], vaults: [vault(4, 'Photos'), vault(5, 'Family tapes')], details: {}, ...over }
+  const state: State = { findings: [], silences: [], sessions: 6, layout: {}, down: false, hold: false, trends: true, events: true, drilldown: false, young: false, stalled: 0, changes: [], omitted: [], vaults: [vault(4, 'Photos'), vault(5, 'Family tapes')], details: {}, delay: {}, ...over }
   const sockets: { push: (command: string, data: unknown) => void; close: () => void }[] = []
   const manage = role.includes('admin.stats.manage')
 
@@ -234,6 +236,12 @@ export const start = async (page: Page, role: string[], over: Partial<State> = {
       }
       case 'storage.vault.list':
         return { data: { vaults: state.vaults } }
+      case 'storage.vault.get': {
+        const one = state.vaults.find(v => v.id === p.id)
+        return one ? { data: { vault: one } } : { error: 'No such vault', code: 'not_found' }
+      }
+      case 'stats.vault.storage':
+        return { data: { stats: { vaults: [{ vault_id: p.vault_id, backend_status: 'healthy', vault_size_bytes: 2.1e11 }] } } }
       case 'trash.server.get':
         return { data: { server: { keep: '24h', keep_seconds: 86_400, max_size: '5%', low_space: '10%', limit_bytes: 2e11, disk: { size_bytes: 1.0e12, used_bytes: 4.92e11, free_bytes: 5.08e11, low: false, low_below_bytes: 1e11, warning: null }, ...TRASH } } }
       case 'dashboard.preferences.get':
@@ -260,8 +268,12 @@ export const start = async (page: Page, role: string[], over: Partial<State> = {
       }
     }
   }
-  const OWNED = /^(meta\.hello|health\.|stats\.|storage\.vault\.list|trash\.server\.get|dashboard\.preferences\.)/
-  const sent = await scriptWs(page, c => OWNED.test(c), answer, {
+  const OWNED = /^(meta\.hello|health\.|stats\.|storage\.vault\.(list|get)$|trash\.server\.get|dashboard\.preferences\.)/
+  const inTime = (frame: Frame) => {
+    const said = answer(frame)
+    return said && state.delay[frame.command] ? { ...said, after: state.delay[frame.command] } : said
+  }
+  const sent = await scriptWs(page, c => OWNED.test(c), inTime, {
     superAdmin: role,
     down: () => state.down,
     onSocket: (push, close) => sockets.push({ push, close }),

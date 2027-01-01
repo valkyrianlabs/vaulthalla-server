@@ -1,0 +1,7 @@
+- Fix: console: the vault list and a vault's page name syncs that fail or stop early, with the reason; the storage status is called that
+- Fix: console: /health keeps its findings, marked as old, while the server is away, and a vault's sync status says since when it is unknown
+- Fix: console: an open folder follows fs.changed, or is read every 15 s where the server can't tell of changes
+- Fix: console: a cancelled sync round says so and every round's card closes without a jump
+- Fix: console: /health, its pages and /cost no longer shift while they load, and the setup line never pushes down a page that is there
+- Fix: console: preview.max_render_pixels has a name and a description in Settings
+- Fix: console: one copy button everywhere, whose confirmation pops in; the folded sidebar scrolls in a low window

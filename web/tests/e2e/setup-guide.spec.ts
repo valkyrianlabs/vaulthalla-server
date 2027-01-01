@@ -162,6 +162,8 @@ test('an upgraded server gets one line, and it can be sent away', async ({ page 
   const { guide } = await start(page, { status: 'offered' })
   await page.goto('/shares')
   const notice = page.getByTestId('setup-guide-notice')
+  // With the next page: it never pushes down one that is there.
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Devices' }).click()
   await expect(notice).toContainText('Nothing changes unless you change it.')
   await notice.getByRole('button', { name: 'No, thanks' }).click()
   await expect(notice).toHaveCount(0)

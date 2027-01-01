@@ -221,6 +221,20 @@ export const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    key: 'preview',
+    label: 'Previews',
+    description: 'How much work this server puts into the picture of a file.',
+    applies: 'Applies to the next preview.',
+    fields: [
+      {
+        key: 'max_render_pixels',
+        label: 'Largest picture to preview',
+        hint: 'Width times height, of an image or a PDF page. A larger one has no preview and can still be downloaded. For a progressive JPEG it is half of this.',
+        type: int('pixels', 1_000_000, 1_000_000_000),
+      },
+    ],
+  },
+  {
     key: 'auth',
     label: 'Security',
     description:

@@ -5,17 +5,18 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { PageHeader } from '@/components/ui/Panel'
 import { Button } from '@/components/ui/Button'
-import { Badge, SeverityBadge } from '@/components/ui/Badge'
+import { Badge } from '@/components/ui/Badge'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { EmptyState, QueryState } from '@/components/ui/State'
 import { PlusIcon, VaultIcon } from '@/components/ui/icons'
 import { useCan } from '@/lib/permissions'
 import { formatDate } from '@/lib/format'
-import { titleCase } from '@/lib/format'
+import { severityTone } from '@/lib/tone'
 import { useCredentials, useStorageOverview, useUserNames, useVaultList, VAULT_CREATE, VAULT_REMOVE } from '@/features/vaults/hooks'
 import { providerLabel, vaultTypeLabel, type VaultRow } from '@/features/vaults/model'
 import { bucketState, vaultBuckets } from '@/models/vaultBuckets'
-import { UsageCell, VaultGlyph, type BackendEntry } from '@/features/vaults/parts'
+import { StorageStatus, UsageCell, VaultGlyph, type BackendEntry } from '@/features/vaults/parts'
+import { SyncTrouble, useSyncTroubles } from '@/features/vaults/SyncTrouble'
 import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
 
 // Pending and purged-with-key deletions (#162); only for accounts that may delete vaults.
@@ -31,6 +32,7 @@ export const VaultsPage = () => {
   const credentials = useCredentials()
   const { names } = useUserNames()
   const storage = useStorageOverview()
+  const troubles = useSyncTroubles()
 
   const backend = useMemo(() => {
     const map = new Map<number, BackendEntry>()
@@ -91,11 +93,21 @@ export const VaultsPage = () => {
     {
       key: 'status',
       header: 'Status',
-      sortValue: v => (v.is_active ? backend.get(v.id)?.backend_status ?? 'active' : 'inactive'),
+      sortValue: v => (v.is_active ? (troubles.get(v.id)?.word ?? backend.get(v.id)?.backend_status ?? 'active') : 'inactive'),
       cell: v => {
         if (!v.is_active) return <Badge tone="neutral">Inactive</Badge>
         const status = backend.get(v.id)?.backend_status
-        return status ? <SeverityBadge severity={status} label={titleCase(status)} /> : <Badge tone="neutral">Active</Badge>
+        const trouble = troubles.get(v.id)
+        // That its storage works is no news beside a sync that doesn't.
+        const quiet = trouble && (!status || severityTone(status) === 'ok')
+        return (
+          <span className="flex flex-wrap gap-1.5">
+            {trouble ? <SyncTrouble vaultId={v.id} trouble={trouble} /> : null}
+            {quiet ? null
+            : status ? <StorageStatus status={status} />
+            : <Badge tone="neutral">Active</Badge>}
+          </span>
+        )
       },
     },
     {

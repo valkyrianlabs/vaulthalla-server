@@ -29,6 +29,7 @@ const initial = {
     multipart: { min_part_size_bytes: 5_000_000, abort_after_days: 7 },
     synthetic_local_request_cost_usd: { list: '0', head: '0', get: '0', put: '0', delete: '0', copy: '0', downloaded_gb: '0', uploaded_gb: '0' },
   },
+  preview: { max_render_pixels: 50_000_000 },
   caching: { max_size_bytes: 10_000_000_000, thumbnails: { formats: ['jpg', 'png', 'pdf'], sizes: [128, 256], expiry_days: 30 } },
   auth: {
     access_token_expiry_minutes: 60, refresh_token_expiry_days: 7,
@@ -100,6 +101,15 @@ test('the landing page has the six groups, and the search leads to a setting', a
   await expect(page.locator('[data-highlighted]')).toHaveCount(0)
   await page.goBack()
   await expect(page.getByRole('searchbox')).toHaveValue('pool size')
+})
+
+test('the limit for previews stands under Storage by its name', async ({ page }) => {
+  await script(page)
+  await page.goto('/settings/storage')
+  const field = page.getByLabel('Largest picture to preview')
+  await expect(field).toHaveValue(/^50[.,\s]?000[.,\s]?000$/)
+  await field.scrollIntoViewIfNeeded()
+  await shot(page, '7-previews')
 })
 
 test('links to the one long page still land', async ({ page }) => {

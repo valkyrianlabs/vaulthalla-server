@@ -17,6 +17,7 @@ import { STATS_POLL_MS, useCurrentVault, useVaultBackend } from '@/features/vaul
 import { realTimestamp } from '@/features/vaults/model'
 import { hasSeveralBuckets } from '@/models/vaultBuckets'
 import { keepText } from '@/models/trash'
+import { useUnreachable } from '@/components/shell/ConnectionIndicator'
 import { NO_LIMIT, statusReasons } from '@/features/vaults/sync/status'
 import { Metric, MetricGrid, MiniList, NA, Note, StatPanel, yesNo } from '@/features/vaults/overview/blocks'
 import { ProportionBar, SplitBar, TrendChart } from '@/features/vaults/overview/charts'
@@ -59,6 +60,7 @@ export const VaultOverview = () => {
   const retention = useWs('stats.vault.retention', { vault_id }, { ...poll, select: d => d.stats as unknown as RetentionStats })
   const pricing = useWs('stats.vault.pricing', { vault_id }, { ...poll, select: d => d.stats as unknown as PricingStats })
   const backend = useVaultBackend(vault_id)
+  const away = useUnreachable()
 
   return (
     <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
@@ -70,7 +72,7 @@ export const VaultOverview = () => {
         {s => (
           <>
             <MetricGrid>
-              <Metric label="State" value={s.current_state ? titleCase(s.current_state) : null} />
+              <Metric label="State" value={away ? 'Unknown' : s.current_state ? titleCase(s.current_state) : null} />
               <Metric label="Last success" relative value={ago(s.last_success_at)} hint={realTimestamp(s.last_success_at) ? formatDateTime(s.last_success_at) : undefined} />
               <Metric label="Interval" value={typeof s.sync_interval_seconds === 'number' ? formatDuration(s.sync_interval_seconds) : null} hint={s.sync_enabled === false ? 'Sync disabled' : undefined} />
               <Metric label="Errors 24h" value={count(s.error_count_24h)} hint={s.error_count_7d != null ? `${formatInt(s.error_count_7d)} in 7 d` : undefined} />

@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { InlineError } from '@/components/ui/State'
-import { CopyButton } from '@/features/peers/parts'
+import { CopyIconButton } from '@/components/ui/Copy'
 import { RESTART_COMMAND, type Change } from '@/features/settings/changes'
 import { validate } from '@/features/settings/fields'
 
@@ -85,7 +85,7 @@ export default function ReviewDialog({
             </p>
             <div className="bg-well rounded-control border-line mt-2 flex items-center justify-between gap-2 border py-1 pr-1 pl-3">
               <code className="text-fg min-w-0 font-mono text-xs break-all">{RESTART_COMMAND}</code>
-              <CopyButton text={RESTART_COMMAND} label="Copy the command" />
+              <CopyIconButton text={RESTART_COMMAND} label="Copy the command" className="size-7" />
             </div>
           </div>
         : null}

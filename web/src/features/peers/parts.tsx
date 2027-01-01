@@ -1,28 +1,12 @@
 'use client'
 
-import React, { useState } from 'react'
-import { IconButton } from '@/components/ui/IconButton'
-import { notify } from '@/components/ui/Toast'
-import { CheckIcon, CopyIcon, TriangleExclamationIcon } from '@/components/ui/icons'
+import React from 'react'
+import { TriangleExclamationIcon } from '@/components/ui/icons'
 import { errorMessage, WsError } from '@/lib/ws/errors'
 import { cn } from '@/util/cn'
 import { refusalText } from '@/features/peers/model'
 
 // Small pieces the Linked servers page and its dialogs share.
-
-export const CopyButton = ({ text, label, className }: { text: string; label: string; className?: string }) => {
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      notify.info('Copy it manually', 'Clipboard access isn’t available here.')
-    }
-  }
-  return <IconButton label={copied ? 'Copied' : label} icon={copied ? CheckIcon : CopyIcon} size="icon-sm" className={cn('size-7', className)} onClick={copy} />
-}
 
 // A server refusal with its reason: the daemon's words and its data.code (e.g. peer_forbidden), never swallowed.
 export const PeerError = ({ error, fallback, className }: { error: unknown; fallback: string; className?: string }) => {

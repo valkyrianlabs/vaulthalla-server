@@ -46,3 +46,12 @@ test('the switches people look for are not behind Advanced', () => {
   for (const path of ['database.pool_size', 'logging.levels.subsystem_levels.db', 'pricing.storage_rates_api.timeout_ms'])
     assert.ok(at(path).advanced, path)
 })
+
+test('the limit for pictures has a name, says what it is, and applies at once', () => {
+  const field = SECTIONS.find(s => s.key === 'preview')?.fields.find(f => f.key === 'max_render_pixels')
+  assert.equal(field?.label, 'Largest picture to preview')
+  assert.match(field?.hint ?? '', /Width times height/)
+  // What the server takes (Config.hpp): anything else it would clamp.
+  assert.deepEqual(field?.type, { kind: 'int', unit: 'pixels', min: 1_000_000, max: 1_000_000_000 })
+  assert.equal(needsRestart('preview.max_render_pixels'), false)
+})

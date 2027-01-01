@@ -14,14 +14,23 @@ import { useHealth } from '@/features/health/state'
 const PinnedTrends = lazy(() => import('@/features/health/overview/PinnedTrends'))
 const Silenced = dynamic(() => import('@/features/health/overview/Silenced'), { ssr: false })
 
+const NO_LINKS = { sync: null, cost: null }
 const NOTHING = checkRows({ overallStatus: 'unknown', errorCount: null, warningCount: null, checkedAt: null, attention: [], cards: [] }, { findings: [] })
 
 export function OverviewPage() {
-  const { live, rows, failed, unreachable, trends, trendsPending, lists, actions } = useHealth()
+  const { live, known, rows, failed, unreachable, trends, trendsPending, lists, actions } = useHealth()
   const hasSync = useSyncSignal(state => state.any)
   const canCost = useCan({ superAdmin: true })
+  // The places of it all, until it is known whether something needs somebody and stands above.
+  if (!known)
+    return (
+      <div key="places" className="space-y-7">
+        <CheckRows rows={undefined} hrefs={NO_LINKS} trends={undefined} trendsPending stale={false} live={false} />
+        <PinsBones />
+      </div>
+    )
   return (
-    <div className="space-y-7">
+    <div key="page" className="space-y-7">
       <Attention />
       <CheckRows
         rows={rows ?? (failed || unreachable ? NOTHING : undefined)}

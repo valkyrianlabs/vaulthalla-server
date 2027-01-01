@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react'
 import { api } from '@/lib/session'
 import { DataTable, type Column } from '@/components/ui/DataTable'
+import { CopyButton } from '@/components/ui/Copy'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Field, Input, Select } from '@/components/ui/Field'
@@ -261,17 +262,7 @@ const Snippet = ({ title, text }: { title: string; text: string }) => (
   <div className="rounded-card border-line min-w-0 overflow-hidden border bg-black/30">
     <div className="border-line flex items-center justify-between border-b px-3 py-2">
       <span className="text-fg-muted text-xs font-medium">{title}</span>
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={() =>
-          void navigator.clipboard?.writeText(text).then(
-            () => notify.success('Copied'),
-            () => notify.info('Copy it manually'),
-          )
-        }>
-        Copy
-      </Button>
+      <CopyButton text={text} variant="ghost" />
     </div>
     <pre className="text-fg overflow-x-auto px-3 py-2.5 font-mono text-xs leading-relaxed whitespace-pre">{text}</pre>
   </div>

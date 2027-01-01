@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/util/cn'
 import { Badge } from '@/components/ui/Badge'
 import { DrawnCheck } from '@/components/ui/DrawnCheck'
@@ -10,7 +10,7 @@ import { StatusLine } from '@/components/ui/Notice'
 import { Panel } from '@/components/ui/Panel'
 import { formatBytes, formatInt, formatTime } from '@/lib/format'
 import { useVaultProgress } from '@/features/vaults/progress/push'
-import { RUN_WORD } from '@/features/vaults/sync/runs/model'
+import { RUN_TONE, RUN_WORD } from '@/features/vaults/sync/runs/model'
 import { Bar, copyTitle, useNow, VaultLink } from '@/features/vaults/progress/parts'
 import {
   aloneText,
@@ -42,43 +42,57 @@ const SyncProgress = ({ vaultId }: { vaultId: number }) => {
 
 const keyOf = (round: VaultRound) => `${round.vault.vault_id}-${round.remote.remote_id}`
 
-// A round that got everything through says so for a moment before its card closes.
+// A round that is over says how it ended for a moment before its card closes.
 const HOLD_MS = 2_600
 const CLOSE_MS = 320
-const useFinished = (vaults: VaultProgress[], running: VaultRound[]) => {
-  const ids = running.map(r => r.pass.run).join()
-  const [seen, setSeen] = useState({ ids, running })
-  const [finished, setFinished] = useState<VaultRound[]>([])
+
+// A card on its way out: where it stood, and `over` when it still has something to say. One the server has nothing more to say of
+// closes at once, as it was.
+interface Leaving {
+  round: VaultRound
+  over: boolean
+  index: number
+}
+const useLeaving = (vaults: VaultProgress[], rounds: VaultRound[]) => {
+  const ids = rounds.map(r => `${keyOf(r)}/${r.pass.run}`).join()
+  const [seen, setSeen] = useState({ ids, rounds })
+  const [leaving, setLeaving] = useState<Leaving[]>([])
   if (seen.ids !== ids) {
-    setSeen({ ids, running })
-    const over = finishedRounds(seen.running, vaults)
-    const again = new Set(running.map(keyOf))
-    if (over.length || finished.some(f => again.has(keyOf(f)))) setFinished([...finished.filter(f => !again.has(keyOf(f))), ...over])
-  }
-  return [finished, (gone: VaultRound) => setFinished(now => now.filter(f => f !== gone))] as const
+    setSeen({ ids, rounds })
+    const shown = new Set(rounds.map(keyOf))
+    const over = new Map(finishedRounds(seen.rounds.filter(r => r.pass === r.remote.running), vaults).map(r => [keyOf(r), r]))
+    const gone = seen.rounds.flatMap((r, index): Leaving[] => {
+      const ended = over.get(keyOf(r))
+      return shown.has(keyOf(r)) ? [] : [{ round: ended ?? r, over: ended !== undefined, index }]
+    })
+    if (gone.length || leaving.some(l => shown.has(keyOf(l.round)))) setLeaving([...leaving.filter(l => !shown.has(keyOf(l.round))), ...gone])
+  } else if (seen.rounds !== rounds) setSeen({ ids, rounds })
+  return [leaving, (gone: Leaving) => setLeaving(now => now.filter(l => l !== gone))] as const
 }
 
 // `named`: rounds of several vaults, so each says whose it is. `serverNow`: the server's clock when the answer came, `at`.
 // `live`: the server answers. Without it nobody knows whether a round still runs.
 export const Rounds = ({ vaults, serverNow, at, live, named = false }: { vaults: VaultProgress[]; serverNow: number; at: number; live: boolean; named?: boolean }) => {
-  const rounds = vaultRounds(vaults)
-  const [finished, drop] = useFinished(vaults, rounds.filter(r => r.pass === r.remote.running))
+  const rounds = useMemo(() => vaultRounds(vaults), [vaults])
+  const [leaving, drop] = useLeaving(vaults, rounds)
   const now = useNow(rounds.length > 0 && live)
   // What is there when the page opens just stands there; a round that begins later makes its room.
   const opened = useRef(false)
   useEffect(() => void (opened.current = true), [])
-  if (!rounds.length && !finished.length) return null
+  if (!rounds.length && !leaving.length) return null
   // The server's clock against this one: every time in the answer is the server's.
   const skew = serverNow - at / 1000
+  const cards: { round: VaultRound; out: Leaving | null }[] = rounds.map(round => ({ round, out: null }))
+  for (const out of leaving) cards.splice(Math.min(out.index, cards.length), 0, { round: out.round, out })
   return (
     // The space below is the cards' own, so it closes with the last one.
     <div className="mb-0" data-testid="sync-progress">
-      {[...rounds, ...finished].map(round => {
+      {cards.map(({ round, out }) => {
         const { vault, remote, pass } = round
         const props = { remote, pass, skew, now, live, heard: at, whose: named ? <VaultLink id={vault.vault_id} name={vault.vault_name} /> : undefined }
         return (
-          <Place key={keyOf(round)} opened={opened} gone={finished.includes(round) ? () => drop(round) : null}>
-            {pass === remote.running ? <RunningRound {...props} /> : finished.includes(round) ? <FinishedRound {...props} /> : <EndedRound {...props} />}
+          <Place key={keyOf(round)} opened={opened} hold={out?.over ? HOLD_MS : 0} gone={out && (() => drop(out))}>
+            {out?.over ? <OverRound {...props} /> : pass === remote.running ? <RunningRound {...props} /> : <EndedRound {...props} />}
           </Place>
         )
       })}
@@ -87,7 +101,8 @@ export const Rounds = ({ vaults, serverNow, at, live, named = false }: { vaults:
 }
 
 // A card takes its space as it comes and gives it back as it goes.
-const Place = ({ gone, opened, children }: { gone: (() => void) | null; opened: React.RefObject<boolean>; children: React.ReactNode }) => {
+// `gone`: what to do once it is closed; `hold`: how long it waits before that.
+const Place = ({ gone, hold, opened, children }: { gone: (() => void) | null; hold: number; opened: React.RefObject<boolean>; children: React.ReactNode }) => {
   const [closing, setClosing] = useState(false)
   const over = gone !== null
   const card = useRef<HTMLDivElement>(null)
@@ -109,8 +124,8 @@ const Place = ({ gone, opened, children }: { gone: (() => void) | null; opened: 
   })
   useEffect(() => {
     if (!over) return setClosing(false)
-    const close = setTimeout(() => setClosing(true), HOLD_MS)
-    const leave = setTimeout(() => gone?.(), HOLD_MS + CLOSE_MS)
+    const close = setTimeout(() => setClosing(true), hold)
+    const leave = setTimeout(() => gone?.(), hold + CLOSE_MS)
     return () => {
       clearTimeout(close)
       clearTimeout(leave)
@@ -137,6 +152,8 @@ interface RoundProps {
   heard: number
   whose?: React.ReactNode
 }
+
+const overPercent = (pass: SyncPass) => (pass.status === 'success' ? 100 : roundPercent(pass))
 
 // Nobody says any more how it goes.
 const AWAY = { label: 'Unknown', tone: 'unknown', pulse: false } as const
@@ -232,7 +249,7 @@ const RunningRound = ({ remote, pass, skew, now, live, heard, whose }: RoundProp
   )
 }
 
-const FinishedRound = ({ remote, pass, skew, now, whose }: RoundProps) => (
+const OverRound = ({ remote, pass, skew, now, whose }: RoundProps) => (
   <Panel
     title={
       <>
@@ -240,15 +257,26 @@ const FinishedRound = ({ remote, pass, skew, now, whose }: RoundProps) => (
       </>
     }
     actions={
-      <span role="status" className="inline-flex items-center gap-2 text-sm font-medium text-ok">
-        <DrawnCheck className="size-5" />
-        {RUN_WORD.success}
-      </span>
+      pass.status === 'success' ?
+        <span role="status" className="inline-flex items-center gap-2 text-sm font-medium text-ok">
+          <DrawnCheck className="size-5" />
+          {RUN_WORD.success}
+        </span>
+      : <span role="status">
+          <Badge tone={RUN_TONE[pass.status]} dot>
+            {RUN_WORD[pass.status]}
+          </Badge>
+        </span>
     }>
-    <Bar className="h-2.5" label={`Sync with ${copyTitle(remote)}`} text="100%" parts={[{ percent: 100, fill: 'ok' }]} />
+    <Bar
+      className="h-2.5"
+      label={`Sync with ${copyTitle(remote)}`}
+      text={wholePercent(overPercent(pass))}
+      parts={[{ percent: overPercent(pass), fill: pass.status === 'success' ? 'ok' : 'accent' }]}
+    />
     <Footer>
-      {pass.total.bytes ? <span>{formatBytes(pass.total.bytes)}</span> : null}
-      {pass.total.files ? <span>{files(pass.total.files)}</span> : null}
+      {pass.total.bytes ? <span>{pass.status === 'success' ? '' : `${formatBytes(pass.bytes_moved)} of `}{formatBytes(pass.total.bytes)}</span> : null}
+      {pass.total.files ? <span>{pass.status === 'success' ? '' : `${formatInt(pass.done.files)} of `}{files(pass.total.files)}</span> : null}
       {pass.ended_at ? <span>Ended {formatTime(pass.ended_at)}</span> : null}
       <span>{nextText(remote.next, remote.state, skew, now)}</span>
     </Footer>

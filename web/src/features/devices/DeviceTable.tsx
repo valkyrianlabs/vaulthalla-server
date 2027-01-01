@@ -5,13 +5,14 @@ import dynamic from 'next/dynamic'
 import { useWsMutation } from '@/lib/query'
 import { formatDateTime, formatRelative } from '@/lib/format'
 import { DataTable, type Column } from '@/components/ui/DataTable'
+import { CopyIconButton } from '@/components/ui/Copy'
 import { Badge } from '@/components/ui/Badge'
 import { Checkbox } from '@/components/ui/Choice'
 import { IconButton } from '@/components/ui/IconButton'
 import { Label } from '@/components/ui/Field'
 import { confirm } from '@/components/ui/Confirm'
 import { notify } from '@/components/ui/Toast'
-import { BanIcon, CheckIcon, CopyIcon, PenIcon } from '@/components/ui/icons'
+import { BanIcon, PenIcon } from '@/components/ui/icons'
 import type { Device } from '@/models/device'
 import {
   DEVICE_READS,
@@ -29,33 +30,14 @@ import { KeyBackupCell } from '@/features/devices/KeyBackupCell'
 // Mounted only while renaming (Radix Dialog stays out of the route's first load).
 const RenameDeviceDialog = dynamic(() => import('@/features/devices/RenameDeviceDialog'), { ssr: false })
 
-const CopyDeviceId = ({ deviceId }: { deviceId: string }) => {
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(deviceId)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      notify.info('Copy it manually', 'Clipboard access isn’t available here.')
-    }
-  }
-  return (
-    <span className="inline-flex items-center gap-1">
-      <code className="font-mono text-xs text-fg-muted" title={deviceId} data-testid="device-id">
-        {shortDeviceId(deviceId)}
-      </code>
-      <IconButton
-        label={copied ? 'Copied' : 'Copy device id'}
-        icon={copied ? CheckIcon : CopyIcon}
-        size="icon-sm"
-        className="size-7"
-        onClick={copy}
-        data-testid="device-copy-id"
-      />
-    </span>
-  )
-}
+const CopyDeviceId = ({ deviceId }: { deviceId: string }) => (
+  <span className="inline-flex items-center gap-1">
+    <code className="font-mono text-xs text-fg-muted" title={deviceId} data-testid="device-id">
+      {shortDeviceId(deviceId)}
+    </code>
+    <CopyIconButton text={deviceId} label="Copy device id" className="size-7" data-testid="device-copy-id" />
+  </span>
+)
 
 const thisDevice = (device: Device) => (pairedViaRelay(device) ? 'This browser' : /mac/i.test(device.platform) ? 'This Mac' : 'This device')
 

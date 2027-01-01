@@ -21,11 +21,9 @@ import { UserMenu } from '@/components/shell/UserMenu'
 import { ConnectionIndicator } from '@/components/shell/ConnectionIndicator'
 import { TopBarExtras } from '@/components/shell/TopBarExtras'
 import { InitialPasswordWarning } from '@/components/shell/InitialPasswordWarning'
+import { SetupGuideNotice } from '@/components/shell/SetupGuideNotice'
 import { StepUpMount } from '@/components/shell/StepUpMount'
 import Logo from '@/public/vaulthalla-logo.png'
-
-// Its own chunk: every page would carry it, and most people never see it.
-const SetupGuideNotice = dynamic(() => import('@/components/shell/SetupGuideNotice').then(m => m.SetupGuideNotice), { ssr: false })
 
 // Loaded once somebody reaches for it.
 const CommandPalette = dynamic(() => loadPalette().then(m => m.CommandPalette), { ssr: false })
@@ -193,7 +191,14 @@ const Rail = () => {
       <div className="flex h-14 items-center overflow-hidden px-3">
         <Brand collapsed={collapsed} />
       </div>
-      <div className={cn('min-h-0 flex-1 px-3 py-3 scrollbar-thin', collapsed ? 'overflow-visible' : 'scroll-edges-y scroll-py-10 overflow-y-auto')}>
+      {/* Folded, the list reaches over the page beside it: a list that scrolls cuts off what stands out of it, and the entries' tips do.
+          That part lets every press through. */}
+      <div
+        data-rail-list
+        className={cn(
+          'min-h-0 flex-1 scroll-edges-y scroll-py-10 overflow-y-auto py-3 pl-3',
+          collapsed ? 'pointer-events-none -mr-80 pr-[calc(20rem+0.75rem)] [scrollbar-width:none] *:pointer-events-auto' : 'pr-3 scrollbar-thin',
+        )}>
         <NavSections sections={sections} collapsed={collapsed} />
       </div>
       <div className={cn('flex items-center justify-between border-t border-line px-3 py-2.5', collapsed && 'flex-col gap-2 px-0')}>

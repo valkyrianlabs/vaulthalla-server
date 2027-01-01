@@ -3,13 +3,13 @@
 import React, { useState } from 'react'
 import { api } from '@/lib/session'
 import { Button } from '@/components/ui/Button'
+import { CopyButton } from '@/components/ui/Copy'
 import { Checkbox } from '@/components/ui/Choice'
 import { Field, Input } from '@/components/ui/Field'
 import { InlineError } from '@/components/ui/State'
 import { Segmented } from '@/components/ui/Tabs'
-import { notify } from '@/components/ui/Toast'
 import { StatusLine } from '@/components/ui/Notice'
-import { ArrowUpRightFromSquareIcon, CopyIcon } from '@/components/ui/icons'
+import { ArrowUpRightFromSquareIcon } from '@/components/ui/icons'
 import {
   ACCESS_KEY_WARNING,
   fromSetupCode,
@@ -89,15 +89,6 @@ const AwsSetup = ({
     }
   }
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(setup?.commands ?? '')
-      notify.success('Commands copied')
-    } catch {
-      notify.info('Copy them manually', 'Clipboard access isn’t available here.')
-    }
-  }
-
   return (
     <div className="space-y-4">
       {bucket ?
@@ -164,10 +155,7 @@ const AwsSetup = ({
                 {setup.commands}
               </pre>
               <div className="flex flex-wrap items-center gap-3">
-                <Button type="button" variant="secondary" size="sm" onClick={() => void copy()}>
-                  <CopyIcon aria-hidden />
-                  Copy
-                </Button>
+                <CopyButton text={setup.commands} />
                 <span className="text-fg-subtle text-xs">
                   Run them in a shell signed in to AWS as an administrator, then paste the last line here.
                 </span>

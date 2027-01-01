@@ -7,6 +7,7 @@ import { ceremonyMessage } from '@/lib/webauthn'
 import { formatDateTime } from '@/lib/format'
 import { cn } from '@/util/cn'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
+import { CopyIconButton } from '@/components/ui/Copy'
 import { Button } from '@/components/ui/Button'
 import { Label } from '@/components/ui/Field'
 import { InlineError, Loading } from '@/components/ui/State'
@@ -16,7 +17,7 @@ import { base64UrlDecode } from '@/features/lockbox/link'
 import { openSealed, TemplateChangedError, type OpenedLockbox, type SealedLockbox } from '@/features/lockboxes/opener'
 import { parseWrap, WrapError, type Wrap, type WrapSecret } from '@/features/lockboxes/wrap'
 import { evaluatePrf } from '@/features/lockboxes/prf'
-import { CopyButton, SecretInput } from '@/features/lockboxes/parts'
+import { SecretInput } from '@/features/lockboxes/parts'
 
 type Phase =
   | { kind: 'loading' }
@@ -285,7 +286,7 @@ const Value = ({
           : <EyeIcon aria-hidden />}
         </Button>
       : null}
-      <CopyButton text={value} label={label} size="sm" variant="ghost" />
+      <CopyIconButton text={value} label={`Copy ${label}`} />
     </div>
   )
 }

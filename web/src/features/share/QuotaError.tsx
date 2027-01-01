@@ -1,27 +1,17 @@
 'use client'
 
-import React, { useState } from 'react'
+import React from 'react'
 import { cn } from '@/util/cn'
 import { Button } from '@/components/ui/Button'
+import { CopyButton } from '@/components/ui/Copy'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
-import { notify } from '@/components/ui/Toast'
-import { CheckIcon, CopyIcon, TriangleExclamationIcon } from '@/components/ui/icons'
+import { TriangleExclamationIcon } from '@/components/ui/icons'
 import { shortageText, type Shortage } from '@/features/share/quota'
 import { useShortage } from '@/features/share/quotaStore'
 
 const Details = ({ shortage }: { shortage: Shortage }) => {
-  const [copied, setCopied] = useState(false)
   const server = window.location.host
   const { numbers, next, admin } = shortageText(shortage, server)
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(admin)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1600)
-    } catch {
-      notify.info('Copy the text yourself', 'Clipboard access isn’t available here.')
-    }
-  }
   return (
     <>
       <p className="text-[15px] leading-relaxed text-pretty text-fg">{numbers}</p>
@@ -29,10 +19,7 @@ const Details = ({ shortage }: { shortage: Shortage }) => {
       <div className="mt-6 rounded-card border border-line bg-surface-1 p-4 text-left">
         <div className="mb-2 flex items-center gap-3">
           <p className="min-w-0 flex-1 text-sm font-medium text-fg">Tell the administrator of {server}</p>
-          <Button size="sm" onClick={() => void copy()}>
-            {copied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
-            {copied ? 'Copied' : 'Copy'}
-          </Button>
+          <CopyButton text={admin} />
         </div>
         <p className="text-[13px] leading-relaxed break-words whitespace-pre-line text-fg-muted select-all" data-testid="quota-admin">
           {admin}
