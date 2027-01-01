@@ -22,6 +22,8 @@ const HEADING: Record<Kind, string> = {
   group: 'Groups',
   share: 'Share links',
   setting: 'Settings',
+  finding: 'Health findings',
+  trend: 'Trends',
 }
 
 // The letters that were found stand out.
@@ -94,11 +96,15 @@ const Palette = () => {
     if (item.run) return item.run()
     if (!item.href) return
     const [path, ask] = item.href.split('#')
-    // A setting's anchor is the page's own; the rest is asked of the page that opens.
-    if (ask && item.kind !== 'setting') {
+    // The anchor of a setting or a trend is the page's own; the rest is asked of the page that opens.
+    if (ask && item.kind !== 'setting' && item.kind !== 'trend') {
       useCommandPalette.setState({ called: ask })
       router.push(path)
-    } else router.push(item.href)
+    } else {
+      router.push(item.href)
+      // On the page one is on, a new anchor comes without an event.
+      if (ask) setTimeout(() => window.dispatchEvent(new Event('hashchange')), 100)
+    }
   }
   const hold = (event: React.KeyboardEvent | React.PointerEvent) => {
     apart.current = event.metaKey || event.ctrlKey

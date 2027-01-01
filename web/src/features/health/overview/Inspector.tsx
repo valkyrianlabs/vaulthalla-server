@@ -7,6 +7,7 @@ import React, { useMemo } from 'react'
 import Link from 'next/link'
 import { StatusChip } from '@/components/ui/StatusChip'
 import { ChevronRightIcon, CircleCheckIcon } from '@/components/ui/icons'
+import { useHelloCapability } from '@/lib/hello'
 import { CommandCopy } from '@/features/vaults/CommandCopy'
 import { TimeSeriesChart } from '@/features/health/charts'
 import { FINDINGS_COPY } from '@/features/health/findings/copy'
@@ -21,8 +22,32 @@ import { SideHeading, SidePanel } from '@/features/health/overview/SidePanel'
 import { CHECKS, checkIdOf } from '@/features/health/overview/checks'
 import { RollingText } from '@/components/ui/RollingText'
 import { useVaultLinks } from '@/features/health/vaultLinks'
+import { BEFORE_SECONDS, beforeOpening } from '@/features/health/trends/moments'
+import { Happened, useEvents } from '@/features/health/trends/Happened'
 import { trendFor } from '@/features/health/trends/find'
 import { DAY_SECONDS, type DayTrends } from '@/features/health/trends/series'
+
+// What happened in the hour before it opened (capability health.evidence). Asked once, when somebody looks at the finding.
+const Around = ({ finding, openedAt, health }: { finding: Finding; openedAt: number; health: HealthFindings }) => {
+  const capable = useHelloCapability('health.evidence')
+  const events = useEvents(['before', finding.class, finding.subject, openedAt], openedAt - BEFORE_SECONDS, openedAt + 1)
+  const before = useMemo(() => (events.data ? beforeOpening(finding, openedAt, events.data) : null), [events.data, finding, openedAt])
+  const opensVault = useVaultLinks(before?.moments.some(m => m.run) ?? false)
+  if (!capable || events.isError) return null
+  return (
+    <section data-testid="inspector-around">
+      <SideHeading>{C.around}</SideHeading>
+      {before ? (
+        <>
+          {before.moments.length ? null : <p className="text-sm text-fg-muted">{C.nothingAround}</p>}
+          <Happened moments={before.moments} hidesChanges={before.hidesChanges} open={new Set(health.findings.map(f => f.class))} opens={run => opensVault(run.vault, true)} />
+        </>
+      ) : (
+        <div aria-hidden className="skeleton h-9 rounded-control" />
+      )}
+    </section>
+  )
+}
 
 const Body = ({
   finding,
@@ -135,6 +160,7 @@ const Body = ({
         </section>
       ) : null}
 
+      {why.openedAt ? <Around finding={finding} openedAt={why.openedAt} health={health} /> : null}
       {why.explanation?.meaning ? <p className="text-sm text-fg-muted">{why.explanation.meaning}</p> : null}
       {(
         [

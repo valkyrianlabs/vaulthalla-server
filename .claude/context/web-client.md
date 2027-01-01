@@ -125,7 +125,7 @@
 - **The way up** from a detail page is `BackLink` (names the place, never "Back"); list pages have no eyebrow. A form's save button ends
   its panel (`Panel footer`).
 - **Command palette** (`components/shell/CommandPalette.tsx`, `shell/palette/`): `search.ts` (fuzzy, pure), `entries.ts` (what there is, by
-  permission; the settings index loads with it), `places.ts` (names of the last places, from `localStorage`). It loads on the first hover of the
+  permission; the settings index loads with it), `health.ts` (findings and metrics: Health's own cached reads, only with `admin.stats.view`), `places.ts` (names of the last places, from `localStorage`). It loads on the first hover of the
   search box or ⌘ press. An action that opens a dialog navigates with a call the page takes with `useCalled(what => …)`.
   `tests/e2e/console-polish.spec.ts`.
 - **Shell:** `src/components/shell/*` — permission-filtered rail (collapsible; one `nav-marker` slides to the current entry), top bar (⌘K, health
@@ -201,9 +201,19 @@
 - **Server texts**: a sync's or operation's error goes through `lib/plainError.ts` (log marks and provider XML off), a run's reason
   through `stopText` (request limits). `vaults/sync/status.ts` says why a sync status is what it is. Trend readings carry the end of their
   step: `parseTrends` clamps them to now.
+- **A vault's page** (`features/vaults/overview`, `VaultOverview.tsx`) is the same quiet form as Health's overview and is made of its parts
+  (`health/overview`: `CheckLine`, `FindingList`, `SidePanel`, `useResolved`, `LiveMarker`; `health/Readings.tsx`, `health/beside.ts`).
+  `checks.ts` (pure, tested) turns the `stats.vault.*` answers into six rows and the answer line; a row is left out when its reads are
+  refused. The sync row also reads `troubles.ts`, which every account may see. Findings are those with the vault among their `subjects`. Every
+  other figure is in a row's details (`CheckPanel.tsx`, lazy); charts are behind the Trends fold (`VaultTrends.tsx`, lazy, `#trends`).
+- **Nothing moves while a vault's page loads:** the header grows as its answers come, so what is below it is put down two animation frames
+  after it stands (`overview/settled.ts`); the Sync tab's panels mount out of sight and appear together (`sync/quiet.ts`). Both wait at
+  most 1.5-2 s. Measured by `tests/e2e/vault-quiet.spec.ts` (below 0.02).
+- **Around this time**: what `health.events.list` tells of a stretch of time is `trends/Happened.tsx`, below a trend and, for the hour before
+  a finding opened, in its details. The server audits the read: asked once, never polled.
 - **Living header** (`overview/LivingGate.tsx`, lazy after idle; `gateLight.ts` has the states and the shader): WebGL light over
   `midnight-gate.webp`, whose ring position the shader knows: new art needs new numbers there. At most 30 pictures a second at
-  one pixel per CSS pixel; none while scrolling, folded, hidden, unreachable or under reduced motion (`data-living`). Tests of
+  one pixel per CSS pixel; none while scrolling, folded, hidden, in a window that isn't in use, unreachable or under reduced motion (`data-living`). Tests of
   all three: `tests/e2e/health-pages.spec.ts` (scripted, offline).
 - **Health findings** (#483, `features/health/findings`, details in `health-findings.md`): the top bar health badge counts
   the unattended findings only; the overview's findings carry their state and, for `can_manage` accounts, Acknowledge /
@@ -307,7 +317,7 @@
   (`models/vaultRemote.ts` `isRunning`). A removal is a `detach` row with `removal`. While one is unfinished: phase, `Meter`
   (null ratio while unknown), last error, abort (typed name), Resume when failed; add and remove are off.
 - Elsewhere use `vaultBuckets(vault)` / `hasSeveralBuckets(vault)`, not `vault.bucket`: rows of `storage.vault.list` carry
-  `remotes` without provider, access or fill. `BucketSyncList` shows each bucket's sync on the overview and sync page.
+  `remotes` without provider, access or fill. `BucketSyncList` shows each bucket's sync in the overview's Sync details and on the sync page.
 - No copy mentions the managed service (claims lint). `tests/e2e/buckets.spec.ts` scripts all of it offline.
 
 ## Managed storage (`/managed-storage`)

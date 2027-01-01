@@ -354,8 +354,8 @@ export default function CheckPanel({ vault, row, state, origin, onClose }: { vau
   // The first reason is the row's own sentence already.
   const why = row.reasons.filter(r => r.text !== row.fact)
   const advice = row.reasons.flatMap(r => r.advice ?? [])
-  // One button per place, the reasons' own first.
-  const places = [...row.reasons.flatMap(r => r.place ?? []), PLACE[row.id](vault.id)].filter((p, i, all) => all.findIndex(q => q.href === p.href) === i)
+  // One button per place, the reasons' own first. Who may not read the runs isn't sent to them.
+  const places = [...row.reasons.flatMap(r => r.place ?? []), ...(row.id === 'sync' && state.readings.sync.state === 'hidden' ? [] : [PLACE[row.id](vault.id)])].filter((p, i, all) => all.findIndex(q => q.href === p.href) === i)
   return (
     <SidePanel
       what={vault.name}
@@ -372,7 +372,7 @@ export default function CheckPanel({ vault, row, state, origin, onClose }: { vau
       data-testid="vault-check-panel"
       data-check={row.id}
       footer={
-        <div className="flex flex-col gap-1.5 [&>*]:justify-between">
+        places.length ? <div className="flex flex-col gap-1.5 [&>*]:justify-between">
           {places.map(place => (
             <Button key={place.href} size="sm" asChild>
               <Link href={place.href}>
@@ -381,7 +381,7 @@ export default function CheckPanel({ vault, row, state, origin, onClose }: { vau
               </Link>
             </Button>
           ))}
-        </div>
+        </div> : null
       }>
       {why.length ? (
         <Section title="Why">

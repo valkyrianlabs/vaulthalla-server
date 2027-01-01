@@ -16,6 +16,7 @@ import { useResolved } from '@/features/health/overview/useResolved'
 import { keyOf } from '@/features/health/overview/resolved'
 import { STATS_POLL_MS, useVaultBackend } from '@/features/vaults/VaultShell'
 import type { VaultDetail } from '@/features/vaults/model'
+import { syncTrouble } from '@/features/vaults/troubles'
 import { aboutVault, vaultHeadline, vaultRows, type Reading, type Readings, type RecoveryMode, type VaultCheckRow } from '@/features/vaults/overview/checks'
 import { useVaultTrends } from '@/features/vaults/overview/trends'
 import type { ActivityStats, OperationStats, PricingStats, RecoveryStats, RetentionStats, SecurityStats, ShareStats, StorageStats, SyncHealthStats, VaultStatsPayload } from '@/features/vaults/overview/types'
@@ -77,7 +78,7 @@ export const useVaultState = (vault: VaultDetail) => {
 
   const connection = useConnectionStatus()
   const unreachable = useUnreachable() || all.every(q => isAway(q.error))
-  const facts = { id: vault_id, hasBucket: vault.type === 's3', active: vault.is_active, quota: vault.quota }
+  const facts = { id: vault_id, hasBucket: vault.type === 's3', active: vault.is_active, quota: vault.quota, trouble: vault.is_active ? syncTrouble(vault.sync_state) : null }
   const { rows, refused } = vaultRows(facts, readings, about ?? [])
 
   const [patient, setPatient] = useState(true)

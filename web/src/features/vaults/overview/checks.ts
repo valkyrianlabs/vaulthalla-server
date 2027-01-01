@@ -9,6 +9,7 @@ import { momentText } from '../../health/findings/when.ts'
 import { whyOf } from '../../health/findings/evidence.ts'
 import { checkIdOf, type Headline } from '../../health/overview/checks.ts'
 import { statusReasons } from '../sync/status.ts'
+import type { SyncTrouble } from '../troubles.ts'
 import type { ActivityStats, OperationStats, PricingStats, RecoveryStats, RetentionStats, SecurityStats, ShareStats, StorageStats, SyncHealthStats, VaultStatsPayload } from './types.ts'
 
 export const CHECK_IDS = ['sync', 'storage', 'activity', 'protection', 'shares', 'cost'] as const
@@ -83,6 +84,8 @@ export interface VaultFacts {
   hasBucket: boolean
   active: boolean
   quota: number
+  // What the vault's own record says of its syncs (troubles.ts), to everybody who may see it; the reason only to some.
+  trouble: SyncTrouble | null
 }
 
 const n = (v: number | null | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
@@ -129,7 +132,16 @@ const syncReasons = (s: SyncHealthStats, id: number): Reason[] => {
   })
 }
 
-const sync = (vault: VaultFacts, { sync }: Readings): VaultCheckRow | null | undefined => {
+// The syncs of a vault, as far as its record tells it where its statistics say less, or aren't for this account.
+const troubled = (row: VaultCheckRow | null | undefined, trouble: SyncTrouble | null): VaultCheckRow | null | undefined => {
+  if (!trouble || row === undefined) return row
+  const state: HealthState = trouble.tone === 'danger' ? 'critical' : 'warning'
+  if (row && isWrong(row.state)) return { ...row, state: worse(row.state, state) }
+  const fact = trouble.why ?? trouble.word
+  return { id: 'sync', fact, state, figure: row?.figure ?? trouble.since, reasons: [{ text: fact }, ...(row?.reasons ?? [])] }
+}
+
+const syncStats = (vault: VaultFacts, { sync }: Readings): VaultCheckRow | null | undefined => {
   const s = sync.data
   // It has runs all the same, which look after its files here: if they fail, that is said.
   if (!vault.hasBucket && !(s && isWrong(stateOf(s.overall_status)))) return { id: 'sync', state: 'idle', fact: 'No bucket. Its files are on this server only', figure: null, reasons: [] }
@@ -147,6 +159,8 @@ const sync = (vault: VaultFacts, { sync }: Readings): VaultCheckRow | null | und
   if (!last) return { id: 'sync', state: state === 'unknown' ? 'idle' : state, fact: now ?? 'No run is on record yet', figure, reasons: limit }
   return { id: 'sync', state, fact: now ?? `Last success ${last}`, figure, reasons: limit }
 }
+
+const sync = (vault: VaultFacts, readings: Readings) => troubled(syncStats(vault, readings), vault.trouble)
 
 // --- storage: the disk or the bucket behind it, what it holds and what of it waits to be cleaned up
 
@@ -353,7 +367,7 @@ export const vaultRows = (vault: VaultFacts, readings: Readings, findings: About
     return [{ id, row: found && !isWrong(row.state) ? { ...row, state, fact: found.message, reasons: [{ text: found.message }, ...row.reasons] } : { ...row, state } }]
   })
   const all = Object.values(readings) as Reading<unknown>[]
-  return { rows, refused: all.every(r => r.state === 'hidden') }
+  return { rows, refused: !vault.trouble && all.every(r => r.state === 'hidden') }
 }
 
 // The one line that answers. Each thing counts once: a finding, or a row whose own reading says so and that no finding speaks for.

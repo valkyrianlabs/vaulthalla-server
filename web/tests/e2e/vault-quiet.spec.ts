@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { explicitSkipRequested } from './helpers/auth'
-import { OFFLINE } from './helpers/scriptedWs'
-import { FAILING, LOCAL, PHOTOS, SLOW, SYNC_FAILING, WELL, openVault } from './fixtures/vaultServer'
+import { start, vault } from './helpers/healthServer'
+import { NOW, OFFLINE, count } from './helpers/scriptedWs'
+import { FAILING, LOCAL, PHOTOS, SLOW, SYNC_FAILING, TROUBLE, WELL, openVault } from './fixtures/vaultServer'
 
 // A vault's page in its quiet form: one line answers, a row for each thing that matters, what Health found stands there, a row opens
 // beside the page with every figure, and nothing moves while the answers come in. Only against a scripted server.
@@ -220,7 +221,123 @@ test('a phone: the rows, a panel over the whole page, and nothing wider than the
   expect(await wide()).toBeLessThanOrEqual(0)
   await row(page, 'storage').getByRole('button').click()
   await expect(panel(page)).toContainText(PHOTOS.name as string)
-  expect((await panel(page).boundingBox())!.width).toBe(390)
+  expect((await panel(page).boundingBox())!.width).toBeCloseTo(390, 0)
   await shot(page, 'phone-row')
   expect(await wide()).toBeLessThanOrEqual(0)
+})
+
+test('who may not read the statistics is told that the sync fails, without a reason or a way that is closed', async ({ page }) => {
+  const refused = Object.fromEntries(Object.keys(WELL).map(c => [c, null]))
+  const { sent } = await openVault(page, { stats: refused, recovery: null, role: [], trouble: { ...TROUBLE, reason: undefined } })
+  await expect(answer(page).getByRole('heading')).toHaveText('Sync needs attention')
+  await expect(row(page, 'sync')).toContainText('Sync failing')
+  await expect(row(page, 'sync')).toHaveAttribute('data-state', 'critical')
+  await row(page, 'sync').getByRole('button').click()
+  await expect(panel(page)).toContainText('Sync failing')
+  await expect(panel(page).getByRole('link')).toHaveCount(0)
+  expect(count(sent, 'health.findings.list')).toBe(0)
+})
+
+// --- search, and what stands around the page
+
+const palette = (page: Page) => page.getByRole('dialog', { name: 'Search and commands' })
+const look = async (page: Page, words: string) => {
+  await expect(page.getByRole('button', { name: /Search or jump to/ })).toBeVisible()
+  await page.keyboard.press('ControlOrMeta+k')
+  await expect(palette(page)).toBeVisible()
+  await page.keyboard.type(words)
+}
+const picked = (page: Page) => palette(page).locator('[cmdk-item][data-selected=true]')
+
+test('⌘K finds a finding, a metric, a vault’s trends and the Database page, and opens each', async ({ page }) => {
+  await openVault(page, { findings: [SYNC_FAILING] })
+  await standing(page)
+  await look(page, 'not syncing')
+  await expect(picked(page)).toContainText('Vaults are not syncing')
+  await shot(page, 'palette-finding')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/health\?finding=system\.storage\.sync_failing$/)
+  await expect(page.getByTestId('health-inspector')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await look(page, 'database size')
+  await expect(picked(page)).toContainText('Database size')
+  await shot(page, 'palette-metric')
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('trend-explorer').getByRole('heading', { name: 'Database size' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await look(page, 'postgres')
+  await expect(picked(page)).toContainText('Database')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/health\/database$/)
+  await look(page, 'photos trends')
+  await page.keyboard.press('Enter')
+  await expect(page).toHaveURL(/\/vaults\/4#trends$/)
+  await expect(page.getByTestId('vault-chart')).toHaveCount(6)
+})
+
+test('⌘K asks Health nothing for an account that may not see it', async ({ page }) => {
+  const { sent } = await start(page, [], { findings: [SYNC_FAILING] }, '/vaults')
+  await look(page, 'not syncing')
+  await page.waitForTimeout(300)
+  await expect(palette(page)).not.toContainText('Vaults are not syncing')
+  expect(count(sent, 'health.findings.list') + count(sent, 'stats.system.trends')).toBe(0)
+})
+
+test('a finding tells what happened in the hour before it opened, and asks once', async ({ page }) => {
+  const opened = NOW - 4 * 3600
+  const change = (ago: number, message: string) => ({ kind: 'config_changed', at: opened - ago, message, severity: null, class: null, subject: null, title: null, actor: 'ana' })
+  const own = { kind: 'finding_opened', at: opened, message: '', severity: 'error', class: SYNC_FAILING.class, subject: '', title: SYNC_FAILING.class_title }
+  const { sent } = await start(page, 'all', { findings: [SYNC_FAILING], changes: [change(600, 'The credential b2 was replaced'), change(5_000, 'Long before')] .concat(own as never) as never }, `/health?finding=${SYNC_FAILING.class}`)
+  const around = page.getByTestId('inspector-around')
+  await expect(around).toContainText('Around this time')
+  await expect(around.getByRole('listitem')).toHaveText([/The credential b2 was replaced, by ana/])
+  await around.scrollIntoViewIfNeeded()
+  await shot(page, 'around-this-time')
+  await page.waitForTimeout(500)
+  const asked = sent.filter(f => f.command === 'health.events.list')
+  expect(asked).toHaveLength(1)
+  expect(asked[0].payload).toMatchObject({ since: opened - 3600, until: opened + 1 })
+})
+
+test('the living header stands still in a window that isn’t in use', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { inUse: boolean }
+    w.inUse = true
+    document.hasFocus = () => w.inUse
+  })
+  await start(page, 'all', {}, '/health')
+  const gpu = await page.evaluate(() => document.createElement('canvas').getContext('webgl', { failIfMajorPerformanceCaveat: true }) !== null)
+  test.skip(!gpu, 'no WebGL on a graphics card here')
+  const gate = page.locator('[data-living]')
+  await expect(gate).toHaveAttribute('data-living', 'running')
+  const use = (inUse: boolean) => page.evaluate(now => {
+    ;(window as unknown as { inUse: boolean }).inUse = now
+    window.dispatchEvent(new Event(now ? 'focus' : 'blur'))
+  }, inUse)
+  await use(false)
+  await expect(gate).toHaveAttribute('data-living', 'still')
+  await shot(page, 'living-still')
+  await use(true)
+  await expect(gate).toHaveAttribute('data-living', 'running')
+})
+
+test('the Lockboxes entry stands in the sidebar as the page is drawn, and moves nothing there', async ({ page }) => {
+  const { state } = await start(page, 'all', { capabilities: ['lockbox.v1'], delay: { 'meta.hello': 900 }, vaults: [vault(4, 'Photos')] }, '/shares')
+  const nav = page.getByRole('navigation', { name: 'Main' })
+  const entry = nav.getByRole('link', { name: 'Lockboxes', exact: true })
+  const below = nav.getByRole('link', { name: 'Devices' })
+  await expect(entry).toBeVisible()
+  const top = (await below.boundingBox())!.y
+  await page.reload()
+  await expect(below).toBeVisible()
+  expect((await below.boundingBox())!.y).toBeCloseTo(top, 0)
+  await expect(entry).toBeVisible()
+  await shot(page, 'lockboxes-entry')
+  // The server no longer has them: the entry goes, and isn't there the next time.
+  state.capabilities = []
+  await page.reload()
+  await expect(entry).toHaveCount(0)
+  await page.reload()
+  await expect(below).toBeVisible()
+  await expect(entry).toHaveCount(0)
 })

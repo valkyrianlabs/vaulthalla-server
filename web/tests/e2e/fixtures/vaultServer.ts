@@ -95,6 +95,9 @@ export const FAILING: typeof WELL = {
   },
 }
 
+// What the vault's own record says of it (storage.vault.get), with the reason for those who may read it.
+export const TROUBLE = { state: 'failing', since: NOW - 4 * HOUR, reason: 'S3 GET failed (HTTP 403): <Error><Message>Access Denied</Message></Error>' }
+
 // Every reading comes at its own time.
 export const SLOW = {
   'health.findings.list': 260, 'stats.vault.storage': 340, 'stats.vault': 180, 'stats.vault.sync': 420, 'stats.vault.recovery': 90, 'stats.vault.security': 520, 'stats.vault.activity': 300, 'stats.vault.shares': 480, 'stats.vault.operations': 150, 'stats.vault.retention': 620,
@@ -107,9 +110,9 @@ export const RECOVERY = {
 }
 
 // `stats`: what stats.vault.* says; a command that is null there is refused, as for a role that may not read it.
-export const openVault = (page: Page, { stats = WELL, recovery = RECOVERY, role = 'all', path = '/vaults/4', ...over }: { stats?: typeof WELL; recovery?: Obj | null; role?: ScriptedRole; path?: string } & NonNullable<Parameters<typeof start>[2]> = {}) => {
+export const openVault = (page: Page, { stats = WELL, trouble = stats === FAILING ? TROUBLE : undefined, recovery = RECOVERY, role = 'all', path = '/vaults/4', ...over }: { stats?: typeof WELL; trouble?: Obj; recovery?: Obj | null; role?: ScriptedRole; path?: string } & NonNullable<Parameters<typeof start>[2]> = {}) => {
   const said: Record<string, (p: Obj) => unknown> = {
-    'storage.vault.get': p => ({ vault: p.id === 6 ? LOCAL : PHOTOS }),
+    'storage.vault.get': p => ({ vault: p.id === 6 ? LOCAL : { ...PHOTOS, sync_state: trouble ?? { state: 'ok', since: null, reason: null } } }),
     'stats.vault.trends': p => ({ stats: trends(Number(p.window_hours)) }),
     'stats.vault.sync.runs': () => ({ stats: { vault_id: 4, runs: [] } }),
     'vault.recovery.status': () => ({ status: recovery }),

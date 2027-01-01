@@ -3,7 +3,7 @@ import test from 'node:test'
 import { aboutVault, vaultHeadline, vaultRows, type AboutFinding, type Reading, type Readings, type VaultCheckId, type VaultFacts } from './checks.ts'
 
 const ready = <T,>(data: T): Reading<T> => ({ state: 'ready', data })
-const VAULT: VaultFacts = { id: 4, hasBucket: true, active: true, quota: 0 }
+const VAULT: VaultFacts = { id: 4, hasBucket: true, active: true, quota: 0, trouble: null }
 const SYNCED = Math.floor(Date.now() / 1000)
 const WELL: Readings = {
   base: ready({ capacity: { logical_size: 2e9, file_count: 12, directory_count: 1 } }),
