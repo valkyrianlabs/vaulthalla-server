@@ -712,6 +712,9 @@ void Cloud::initBins() {
         log::Registry::sync()->warn("[CloudSync] Vault {}: recovery envelopes not written this pass: {}", vaultId, e.what());
     }
     const auto indexSummary = db::query::sync::RemoteObjectIndex::summary(remote().ref());
+    // Uploads that were recorded while the bucket took no index (it was paused), before a restart.
+    if (!opaque && indexSummary.manifest_object_count && *indexSummary.manifest_object_count != indexSummary.object_count)
+        remote().markRemoteIndexRebuilt();
     const auto keptFresh = [&] {
         return hooks.indexFresh && policy->max_remote_index_age && hooks.indexFresh(vaultId, *policy->max_remote_index_age);
     };
@@ -758,8 +761,30 @@ void Cloud::initBins() {
     }
     s3Files = uMap2Vector(s3Map);
     loadLocalBins();
+    learnUnindexed();
     regainGenerations();
     event->heartbeat();
+}
+
+void Cloud::learnUnindexed() {
+    // Each answer costs a HEAD. What the budget has no room for is planned as before: sent again.
+    const auto& limit = cloudEngine()->remote_policy()->s3_request_budget.max_head_requests;
+    uint64_t asked = 0, found = 0;
+    for (const auto& [key, L] : localMap) {
+        const auto* base = L ? baselineFor(L->id) : nullptr;
+        const auto name = db::encoding::to_utf8_string(key);
+        if (!base || !base->after_index || s3Map.contains(key) || (base->object_key && *base->object_key != name)) continue;
+        if (limit && asked >= *limit / 2) break;
+        handleInterrupt();
+        ++asked;
+        if (!remote().relearnObject(name)) continue;   // it is gone indeed
+        if (auto R = db::query::sync::RemoteObjectIndex::getFile(remote().ref(), name)) s3Map[key] = std::move(R);
+        ++found;
+    }
+    if (!found) return;
+    s3Files = uMap2Vector(s3Map);
+    remote().markRemoteIndexRebuilt();
+    log::Registry::sync()->info("[CloudSync] Vault {}: {} file(s) were uploaded before the server went away, and are in the bucket", vaultId(), found);
 }
 
 void Cloud::regainGenerations() {

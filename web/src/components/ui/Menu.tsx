@@ -14,6 +14,8 @@ export interface MenuAction {
   shortcut?: string
   // One of several choices next to each other, of which at most one is on.
   checked?: boolean
+  // Said under the label. Nothing in it can be pressed.
+  note?: React.ReactNode
 }
 
 export type MenuEntry = MenuAction | 'separator'

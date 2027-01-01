@@ -211,6 +211,9 @@ namespace vh::sync {
         // index says so again, and the manifest published next names them. Without that nothing but this server's own
         // database could tell which content an object holds.
         void regainGenerations();
+        // Uploads from just before the server went away (Baseline::after_index): the bucket is asked for each, and what it has goes
+        // into the index. Without that they read as deleted there by somebody, and under object keys were all sent again.
+        void learnUnindexed();
         // Every other layout: takes the objects of files in the trash off s3Map.
         void hideTrashed();
         // Says once what an upgraded mirror is about to send for the first time (RemotePolicy::tell_unsent).

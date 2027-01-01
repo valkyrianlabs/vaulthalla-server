@@ -3,7 +3,7 @@
 // The rule and its threshold are the server's; nothing here knows one. Pure: see evidence.test.ts.
 // The fields are read loosely, so this console also works with a contract generated before they existed.
 import { formatBytes, formatDuration, formatInt, formatPercent } from '../../../lib/format.ts'
-import { stopText } from '../../vaults/sync/runs/model.ts'
+import { stopText } from '../../vaults/sync/runs/stopText.ts'
 
 type Obj = Record<string, unknown>
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {})

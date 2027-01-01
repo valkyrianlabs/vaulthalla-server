@@ -192,6 +192,19 @@ for (const [state, over] of [['well', {}], ['failing', { stats: FAILING, finding
         expect(moved).toBeLessThan(0.02)
       })
 
+test('the tabs stay where they are when the storage says how it is, however little room the line has', async ({ page }) => {
+  // What just fits beside "Active" wraps beside "Storage healthy".
+  await watch(page)
+  const refused = { stats: Object.fromEntries(Object.keys(WELL).map(c => [c, null])), recovery: null, role: ['admin.vaults.user.view'], trouble: { ...TROUBLE, reason: undefined } }
+  for (const [width, bucket, over] of [[390, 'broken', {}], [390, 'tapes-2026', {}], [768, 'reels', {}], [768, 'family-tapes-2026', {}], [390, 'broken', refused], [768, 'reels', refused]] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await openVault(page, { ...over, delay: SLOW, record: { owner_id: 1, remotes: [{ ...PHOTOS.remotes[0], bucket, provider: 'Other', state: width === 390 ? 'paused' : 'active' }] } })
+    await standing(page)
+    await page.waitForTimeout(400)
+    expect(await shifted(page), `${bucket} at ${width}`).toBeLessThan(0.01)
+  }
+})
+
 test('the places stand where the rows will, before anything is known', async ({ page }) => {
   await openVault(page, { delay: { ...SLOW, 'stats.vault.security': 1_100 } })
   await expect(page.getByTestId('vault-places')).toBeVisible()

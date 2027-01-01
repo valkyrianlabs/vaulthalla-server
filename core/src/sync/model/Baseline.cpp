@@ -25,7 +25,8 @@ Baseline Baseline::agreed(const fs::model::File& local, const fs::model::File& r
         .remote_content_hash = remote.content_hash,
         .remote_etag = remote.remote_etag,
         .remote_size_bytes = remote.size_bytes,
-        .object_key = std::nullopt
+        .object_key = std::nullopt,
+        .after_index = false
     };
 }
 
@@ -40,7 +41,8 @@ Baseline Baseline::afterUpload(const fs::model::File& local) {
         .remote_content_hash = local.content_hash,
         .remote_etag = local.remote_etag,
         .remote_size_bytes = local.size_bytes,
-        .object_key = std::nullopt
+        .object_key = std::nullopt,
+        .after_index = false
     };
 }
 
@@ -57,7 +59,8 @@ Baseline Baseline::afterReplay(const uint32_t fileId, const std::optional<std::s
         .remote_content_hash = generationHash,
         .remote_etag = etag && !etag->empty() ? etag : std::nullopt,
         .remote_size_bytes = generationSize,
-        .object_key = std::nullopt
+        .object_key = std::nullopt,
+        .after_index = false
     };
 }
 

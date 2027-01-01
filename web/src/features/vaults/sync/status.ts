@@ -2,7 +2,7 @@
 // in words. Pure: see status.test.ts.
 import { formatInt } from '../../../lib/format.ts'
 import type { SyncHealthStats } from '../overview/types.ts'
-import { stopText } from './runs/model.ts'
+import { stopText } from './runs/stopText.ts'
 
 const some = (n: number | null | undefined): n is number => typeof n === 'number' && n > 0
 const count = (n: number, one: string, many = `${one}s`) => `${formatInt(n)} ${n === 1 ? one : many}`

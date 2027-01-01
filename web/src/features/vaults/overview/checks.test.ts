@@ -44,7 +44,10 @@ test('what this account may not read, and what the server has no price for, is l
   assert.deepEqual(rows({ security: hidden, backup: hidden, recovery: hidden, shares: hidden, pricing: ready({ currency: 'USD', active_policies: 0 }) }).rows.map(r => r.id), ['sync', 'storage', 'activity'])
   assert.equal(rows(Object.fromEntries(Object.keys(WELL).map(k => [k, hidden]))).refused, true)
   // A role that may read nothing but the settings still has its row.
-  assert.equal(row('protection', { security: hidden, backup: hidden })?.figure, 'Local snapshots')
+  const told = (mode: string) => row('protection', { security: hidden, backup: hidden, recovery: ready({ mode }) })
+  assert.deepEqual([told('local_snapshots')?.state, told('local_snapshots')?.fact], ['healthy', 'Local snapshots'])
+  // Nor is it told that the server doesn't say how the files are encrypted: this account may not ask.
+  assert.deepEqual([told('off')?.state, told('off')?.fact], ['idle', 'Recovery off'])
 })
 
 test('a reading that is on its way is not guessed at; one that failed says so', () => {

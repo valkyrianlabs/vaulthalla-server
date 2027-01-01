@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation'
 import { useWs } from '@/lib/query'
 import { STATS_VIEW, useCan } from '@/lib/permissions'
 import { useSession } from '@/lib/session'
+export { VAULT_POLL_MS } from '@/features/vaults/reach'
 import { parseCredentials, type VaultDetail, type VaultRow } from '@/features/vaults/model'
 
 // Every vault read goes through these so tabs share one cached copy of each command.
@@ -14,9 +15,6 @@ export const useVaultId = () => {
   const id = Number(params?.id)
   return Number.isInteger(id) && id > 0 ? id : null
 }
-
-// How often a page that shows whether a vault's syncs work reads it again.
-export const VAULT_POLL_MS = 30_000
 
 export const useVaultList = (refetchInterval?: number) =>
   useWs('storage.vault.list', null, { refetchInterval, select: data => (data.vaults ?? []) as unknown as VaultRow[] })
@@ -63,6 +61,7 @@ export const useStorageOverview = () => {
   return useWs('stats.system.storage', null, { enabled: canView, retry: false, refetchInterval: 30_000 })
 }
 
+export const VAULT_VIEW = { anyOf: ['admin.vaults.self.view', 'admin.vaults.user.view', 'admin.vaults.admin.view'] }
 export const VAULT_EDIT = { anyOf: ['admin.vaults.self.edit', 'admin.vaults.user.edit', 'admin.vaults.admin.edit'] }
 export const VAULT_REMOVE = { anyOf: ['admin.vaults.self.remove', 'admin.vaults.user.remove', 'admin.vaults.admin.remove'] }
 export const VAULT_CREATE = { anyOf: ['admin.vaults.self.create', 'admin.vaults.user.create', 'admin.vaults.admin.create'] }

@@ -32,7 +32,7 @@ export const SyncPolicyFields = ({ hybrid, readable, disabled }: { hybrid: boole
       <SwitchRow
         id={`${ids}-enabled`}
         label="Scheduled sync"
-        hint="When off, the vault only syncs when someone presses “Sync now”."
+        hint="When off, nothing syncs, and “Sync now” has no effect either."
         checked={enabled}
         disabled={disabled}
         onCheckedChange={value => setValue('sync.enabled', value, { shouldDirty: true })}
