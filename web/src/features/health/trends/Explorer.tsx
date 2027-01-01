@@ -105,7 +105,7 @@ const numbersOf = (trend: Trend, summary: NonNullable<ReturnType<typeof summaryO
   if (!trend.counts)
     return [
       ['Lowest', summary.lowest.v, momentText(summary.lowest.t)],
-      ['Average', summary.average, `of ${summary.count} readings`],
+      ['Average', summary.average, `of ${summary.count} ${summary.count === 1 ? 'reading' : 'readings'}`],
       ['Highest', summary.highest.v, momentText(summary.highest.t)],
     ]
   const some = trend.points.filter(p => p.v > 0)
@@ -179,7 +179,8 @@ const Happened = ({ moments, open, onAt }: { moments: Moment[]; open: Set<string
 )
 
 const gapText = (trend: Trend, span: [number, number]) => {
-  const { since, gaps } = coverageOf(trend.points, span)
+  const { since: late, gaps } = coverageOf(trend.points, span)
+  const since = late && (trend.since ?? late)
   const longest = gaps.length ? gaps.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a)) : null
   const between = longest && (longest.to === span[1] ? `since ${momentText(longest.from)}` : `between ${momentText(longest.from)} and ${momentText(longest.to)}`)
   return [

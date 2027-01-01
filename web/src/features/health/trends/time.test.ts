@@ -20,6 +20,8 @@ test('a silence is a gap, a late start is said as one, and the end counts', () =
   assert.deepEqual(coverageOf(points, [0, 14_800]), { since: 3000, gaps: [{ from: 5700, to: 12_000 }] })
   assert.deepEqual(coverageOf(points, [3000, 20_000]).gaps[1], { from: 14_700, to: 20_000 })
   assert.deepEqual(coverageOf([], [0, 10]), { since: null, gaps: [] })
+  // The bar of the last half hour says something of all of it.
+  assert.deepEqual(coverageOf([{ t: 900, v: 1, from: 0, to: 1800 }], [0, 1800]).gaps, [])
 })
 
 test('the crosshair reads the nearest sample, and nothing inside a gap', () => {

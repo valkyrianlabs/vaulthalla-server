@@ -187,6 +187,9 @@
 - **Sync runs** (`features/vaults/sync/runs`, lazy, same capability): the strip on a vault's Sync tab (local vaults, too) from
   `stats.vault.sync.runs`, 50 a page, `?run=<id>` opens one. `model.ts` says what a run reads as: running or pending without a sign of life
   for five minutes is "No sign of life". Tests: `sync-runs.spec.ts`.
+- **Server texts**: a sync's or operation's error goes through `lib/plainError.ts` (log marks and provider XML off), a run's reason
+  through `stopText` (request limits). `vaults/sync/status.ts` says why a sync status is what it is. Trend readings carry the end of their
+  step: `parseTrends` clamps them to now.
 - **Living header** (`overview/LivingGate.tsx`, lazy after idle; `gateLight.ts` has the states and the shader): WebGL light over
   `midnight-gate.webp`, whose ring position the shader knows: new art needs new numbers there. At most 30 pictures a second at
   one pixel per CSS pixel; none while scrolling, folded, hidden, unreachable or under reduced motion (`data-living`). Tests of

@@ -14,6 +14,8 @@ export interface Trend {
   points: Sample[]
   // Each point says how many there were in its time (bars), not how it stood at a moment (a line).
   counts: boolean
+  // When recording began: a reading carries the end of its step, five minutes or, beyond a week, an hour.
+  since?: number
 }
 
 type Obj = Record<string, unknown>
@@ -123,11 +125,13 @@ export const parseTrends = (stats: unknown, now = Date.now()): DayTrends => {
   const series = new Map<string, Trend>()
   for (const s of Array.isArray(raw.series) ? raw.series.map(obj) : []) {
     if (typeof s.key !== 'string' || !s.key) continue
-    const points = (Array.isArray(s.points) ? s.points.map(obj) : [])
+    const read = (Array.isArray(s.points) ? s.points.map(obj) : [])
       .map(p => ({ t: num(p.created_at), v: num(p.value), min: num(p.min), avg: num(p.avg), max: num(p.max) }))
       .filter((p): p is typeof p & { t: number; v: number } => p.t !== null && p.v !== null)
+    // The step that is still running carries its end: nothing was read in the future.
+    const points = read.map(p => ({ ...p, t: Math.min(p.t, until) }))
     const counts = COUNTS.has(s.key)
-    series.set(s.key, { key: s.key, label: NAMES[s.key] ?? (typeof s.label === 'string' && s.label ? s.label : s.key), unit: unitOf(s.key, s.unit), source: typeof s.snapshot_type === 'string' ? s.snapshot_type : '', points: counts ? binned(points, until, hours) : points, counts })
+    series.set(s.key, { key: s.key, label: NAMES[s.key] ?? (typeof s.label === 'string' && s.label ? s.label : s.key), unit: unitOf(s.key, s.unit), source: typeof s.snapshot_type === 'string' ? s.snapshot_type : '', points: counts ? binned(points, until, hours) : points, counts, since: read.length ? read[0].t - (hours <= 168 ? 300 : 3600) : undefined })
   }
   return { until, hours, series }
 }

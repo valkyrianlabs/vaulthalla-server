@@ -97,6 +97,9 @@ const drilldownSeries = (hours: number) => [
   },
 ]
 
+const youngSeries = () =>
+  drilldownSeries(24).map(s => ({ ...s, points: [{ created_at: NOW + 200, value: s.key === 'operations_failed' ? 10 : 0.3, min: null, avg: null, max: null }] }))
+
 export const remedy = (href: string, label: string) => ({ id: 'open', label, kind: 'open', href, command: null, payload: null, effect: null })
 export const mark = (cls: string, over: Obj = {}) => ({ class: cls, subject: '', state: 'acknowledged', severity: 'error', set_by: 1, set_by_name: 'cooper', set_at: NOW - 600, expires_at: null, note: null, ...over })
 export const finding = (cls: string, over: Obj = {}) => ({
@@ -169,11 +172,13 @@ interface State {
   events: boolean
   // Whether it has capability health.drilldown.
   drilldown: boolean
+  // The server started minutes ago: one reading of every series, of a step that ends after now.
+  young: boolean
   details: Record<string, Obj>
 }
 
 export const start = async (page: Page, role: string[], over: Partial<State> = {}, path = '/health') => {
-  const state: State = { findings: [], silences: [], sessions: 6, layout: {}, down: false, hold: false, trends: true, events: true, drilldown: false, details: {}, ...over }
+  const state: State = { findings: [], silences: [], sessions: 6, layout: {}, down: false, hold: false, trends: true, events: true, drilldown: false, young: false, details: {}, ...over }
   const sockets: { push: (command: string, data: unknown) => void; close: () => void }[] = []
   const manage = role.includes('admin.stats.manage')
 
@@ -210,7 +215,7 @@ export const start = async (page: Page, role: string[], over: Partial<State> = {
       }
       case 'stats.system.trends':
         if (state.hold) return { hold: true }
-        return state.trends ? { data: { stats: { window_hours: Number(p.window_hours), checked_at: NOW, series: (state.drilldown ? drilldownSeries : series)(Number(p.window_hours)) } } } : { error: 'No snapshots', code: 'unavailable' }
+        return state.trends ? { data: { stats: { window_hours: Number(p.window_hours), checked_at: NOW, series: state.young ? youngSeries() : (state.drilldown ? drilldownSeries : series)(Number(p.window_hours)) } } } : { error: 'No snapshots', code: 'unavailable' }
       case 'health.events.list': {
         if (!state.events) return { error: 'Unknown command', code: 'invalid' }
         const events = (state.drilldown ? RUN_EVENTS : EVENTS).filter(e => e.at >= Number(p.since) && e.at < Number(p.until))
