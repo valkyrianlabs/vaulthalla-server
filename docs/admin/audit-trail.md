@@ -90,6 +90,8 @@ A save of a vault's settings is one event that names the vault and each setting 
 | `vault.remote.set` | One bucket of several: paused or in use, read order and storage tier |
 
 - An API key is named by its number. Its credentials never appear.
+- A change of an API key itself (access key, secret, sign-in, endpoint, region or provider) is `api_key.update`. It says which of them
+  changed, never to what.
 - `channel` and `effect` say the same as above, and so do refused changes.
 - Events from before this had `vault.local_limit.set` for the local limit.
 

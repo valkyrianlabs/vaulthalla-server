@@ -48,6 +48,7 @@ public:
     // A vault's recorded passes, the newest first, without what each one moved or its conflicts.
     struct Run {
         std::uint64_t id{};
+        unsigned int vault_id{};
         std::string run_uuid{};
         std::optional<std::uint64_t> remote_id{};        // none: a local vault, or a remote that is gone
         std::string status{}, trigger{};                 // as sync_event has them
@@ -67,6 +68,9 @@ public:
         std::size_t limit{100};
     };
     static std::vector<Run> runs(unsigned int vaultId, const RunsWanted& wanted);
+    [[nodiscard]] static std::optional<Run> run(std::uint64_t id);
+    // Of every vault, that were at work between two times (epoch seconds), the newest first.
+    [[nodiscard]] static std::vector<Run> runsDuring(std::uint64_t since, std::uint64_t until, std::size_t limit);
     // With what the run did so far (sync::model::Event::soFar), called by the pass's own thread.
     static void heartbeat(const EventPtr& event);
     // Closes every run still open, each at its last heartbeat (or its start), and returns how many. For the start of the server, before

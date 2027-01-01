@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/guess/Guess.hpp"
 #include "health/Catalog.hpp"
 #include "health/Evidence.hpp"
 
@@ -53,6 +54,7 @@ struct Finding {
     // From the history (health/History.hpp); unset while it can't be read or written.
     std::optional<std::uint64_t> openedAt{};     // when this server first saw it, epoch seconds
     std::optional<std::uint64_t> opened7d{};     // how often it opened in the last 7 days, this time included
+    std::optional<diag::guess::Answer> likely{};   // added for whoever asks (ops::diagnose::addLikely); unset: nobody asked
 };
 
 using Key = std::pair<std::string, std::string>;  // class, subject

@@ -140,45 +140,78 @@ void Event::upsert(const EventPtr& event) {
     });
 }
 
+namespace {
+
+// '' is what older servers stored where there was no error (#698).
+constexpr const char* kRunColumns = "SELECT id, run_uuid, remote_id, status, trigger, retry_attempt, "
+                                    "       EXTRACT(EPOCH FROM timestamp_begin::timestamptz)::bigint, "
+                                    "       EXTRACT(EPOCH FROM timestamp_end::timestamptz)::bigint, "
+                                    "       EXTRACT(EPOCH FROM heartbeat_at::timestamptz)::bigint, "
+                                    "       num_ops_total, num_failed_ops, num_conflicts, bytes_up, bytes_down, "
+                                    "       NULLIF(error_code, ''), NULLIF(error_message, ''), NULLIF(stall_reason, ''), "
+                                    "       (SELECT r.name FROM vault_remote r WHERE r.id = sync_event.remote_id), "
+                                    "       COALESCE(bucket, (SELECT r.bucket FROM vault_remote r WHERE r.id = sync_event.remote_id)), "
+                                    "       failure::text, failed_operations::text, vault_id "
+                                    "FROM sync_event ";
+
+template <typename Row>
+Event::Run syncRunFrom(const Row& row) {
+    const auto error = row[15].template as<std::optional<std::string>>();
+    const auto stalled = row[16].template as<std::optional<std::string>>();
+    return {.id = row[0].template as<std::uint64_t>(), .vault_id = row[21].template as<unsigned int>(),
+            .run_uuid = row[1].template as<std::string>(),
+            .remote_id = row[2].template as<std::optional<std::uint64_t>>(), .status = row[3].template as<std::string>(),
+            .trigger = row[4].template as<std::string>(), .retry_attempt = row[5].template as<std::uint64_t>(),
+            .started_at = row[6].template as<std::time_t>(), .ended_at = row[7].template as<std::optional<std::time_t>>(),
+            .heartbeat_at = row[8].template as<std::optional<std::time_t>>(), .num_ops_total = row[9].template as<std::uint64_t>(),
+            .num_failed_ops = row[10].template as<std::uint64_t>(), .num_conflicts = row[11].template as<std::uint64_t>(),
+            .bytes_up = row[12].template as<std::uint64_t>(), .bytes_down = row[13].template as<std::uint64_t>(),
+            .error_code = row[14].template as<std::optional<std::string>>(),
+            .error_message = error, .stall_reason = stalled,
+            .failure = diag::fromStored(row[19].template as<std::optional<std::string>>(), stalled ? *stalled : error.value_or("")),
+            .failed_operations = diag::failedFromStored(row[20].template as<std::optional<std::string>>()),
+            .remote_name = row[17].template as<std::optional<std::string>>(),
+            .bucket = row[18].template as<std::optional<std::string>>()};
+}
+
+}
+
 std::vector<Event::Run> Event::runs(const unsigned int vaultId, const RunsWanted& wanted) {
     const auto number = [](const std::optional<std::uint64_t>& n) {
         return n ? std::optional(static_cast<long long>(*n)) : std::nullopt;
     };
     return Transactions::exec("SyncEvent::runs", [&](pqxx::work& txn) {
         std::vector<Run> out;
-        // '' is what older servers stored where there was no error (#698).
-        for (const auto& row : txn.exec("SELECT id, run_uuid, remote_id, status, trigger, retry_attempt, "
-                                        "       EXTRACT(EPOCH FROM timestamp_begin::timestamptz)::bigint, "
-                                        "       EXTRACT(EPOCH FROM timestamp_end::timestamptz)::bigint, "
-                                        "       EXTRACT(EPOCH FROM heartbeat_at::timestamptz)::bigint, "
-                                        "       num_ops_total, num_failed_ops, num_conflicts, bytes_up, bytes_down, "
-                                        "       NULLIF(error_code, ''), NULLIF(error_message, ''), NULLIF(stall_reason, ''), "
-                                        "       (SELECT r.name FROM vault_remote r WHERE r.id = sync_event.remote_id), "
-                                        "       COALESCE(bucket, (SELECT r.bucket FROM vault_remote r WHERE r.id = sync_event.remote_id)), "
-                                        "       failure::text, failed_operations::text "
-                                        "FROM sync_event WHERE vault_id = $1 "
-                                        "  AND ($2::bigint IS NULL OR timestamp_begin::timestamptz >= to_timestamp($2::bigint)) "
-                                        "  AND ($3::bigint IS NULL OR timestamp_begin::timestamptz < to_timestamp($3::bigint)) "
-                                        "  AND ($4::bigint IS NULL OR id < $4::bigint) "
-                                        "ORDER BY id DESC LIMIT $5",
+        for (const auto& row : txn.exec(std::string(kRunColumns) +
+                                            "WHERE vault_id = $1 "
+                                            "  AND ($2::bigint IS NULL OR timestamp_begin::timestamptz >= to_timestamp($2::bigint)) "
+                                            "  AND ($3::bigint IS NULL OR timestamp_begin::timestamptz < to_timestamp($3::bigint)) "
+                                            "  AND ($4::bigint IS NULL OR id < $4::bigint) "
+                                            "ORDER BY id DESC LIMIT $5",
                                         pqxx::params{vaultId, number(wanted.since), number(wanted.until), number(wanted.before_id),
-                                                     static_cast<long long>(wanted.limit)})) {
-            const auto error = row[15].as<std::optional<std::string>>();
-            const auto stalled = row[16].as<std::optional<std::string>>();
-            out.push_back({.id = row[0].as<std::uint64_t>(), .run_uuid = row[1].as<std::string>(),
-                           .remote_id = row[2].as<std::optional<std::uint64_t>>(), .status = row[3].as<std::string>(),
-                           .trigger = row[4].as<std::string>(), .retry_attempt = row[5].as<std::uint64_t>(),
-                           .started_at = row[6].as<std::time_t>(), .ended_at = row[7].as<std::optional<std::time_t>>(),
-                           .heartbeat_at = row[8].as<std::optional<std::time_t>>(), .num_ops_total = row[9].as<std::uint64_t>(),
-                           .num_failed_ops = row[10].as<std::uint64_t>(), .num_conflicts = row[11].as<std::uint64_t>(),
-                           .bytes_up = row[12].as<std::uint64_t>(), .bytes_down = row[13].as<std::uint64_t>(),
-                           .error_code = row[14].as<std::optional<std::string>>(),
-                           .error_message = error, .stall_reason = stalled,
-                           .failure = diag::fromStored(row[19].as<std::optional<std::string>>(), stalled ? *stalled : error.value_or("")),
-                           .failed_operations = diag::failedFromStored(row[20].as<std::optional<std::string>>()),
-                           .remote_name = row[17].as<std::optional<std::string>>(),
-                           .bucket = row[18].as<std::optional<std::string>>()});
-        }
+                                                     static_cast<long long>(wanted.limit)}))
+            out.push_back(syncRunFrom(row));
+        return out;
+    });
+}
+
+std::optional<Event::Run> Event::run(const std::uint64_t id) {
+    return Transactions::exec("SyncEvent::run", [&](pqxx::work& txn) -> std::optional<Run> {
+        const auto res = txn.exec(std::string(kRunColumns) + "WHERE id = $1::bigint", pqxx::params{static_cast<long long>(id)});
+        if (res.empty()) return std::nullopt;
+        return syncRunFrom(res[0]);
+    });
+}
+
+std::vector<Event::Run> Event::runsDuring(const std::uint64_t since, const std::uint64_t until, const std::size_t limit) {
+    return Transactions::exec("SyncEvent::runsDuring", [&](pqxx::work& txn) {
+        std::vector<Run> out;
+        for (const auto& row : txn.exec(std::string(kRunColumns) +
+                                            "WHERE timestamp_begin::timestamptz < to_timestamp($2::bigint) "
+                                            "  AND COALESCE(timestamp_end, heartbeat_at, timestamp_begin)::timestamptz >= to_timestamp($1::bigint) "
+                                            "ORDER BY timestamp_begin DESC, id DESC LIMIT $3",
+                                        pqxx::params{static_cast<long long>(since), static_cast<long long>(until), static_cast<long long>(limit)}))
+            out.push_back(syncRunFrom(row));
         return out;
     });
 }

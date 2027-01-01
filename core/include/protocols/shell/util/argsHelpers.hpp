@@ -70,6 +70,8 @@ namespace vh::protocols::shell {
 
     // The option as epoch seconds: "24h" (that long ago), a day or a minute in UTC, or Unix seconds. Throws ops::Invalid.
     std::optional<std::uint64_t> epochArg(const CommandCall &call, const std::string &key);
+    // The same of any value; `what` names it in the refusal.
+    std::uint64_t epochFrom(const std::string &value, const std::string &what);
 
     [[nodiscard]] bool hasFlag(const CommandCall &c, const std::string &key);
 

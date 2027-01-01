@@ -89,6 +89,10 @@ std::vector<Capability> capabilities() {
          .description = "Why something failed, as data (Failure: step, code, cause, whether a retry can help, the provider's answer): on "
                         "sync runs with their failed_operations, on recent_operation_errors, on sync_state and on the subjects of health "
                         "findings."},
+        {.name = "diag.likely",
+         .since = "1.46.0",
+         .description = "Each health finding carries its likely causes (HealthLikely): at most three, with a confidence of \"likely\" or "
+                        "\"possible\", what was recorded that speaks for each, and the first place to look."},
         {.name = "email.settings.device",
          .since = "1.44.0",
          .description = "A full-access paired device connected directly changes the server's email settings on its own "

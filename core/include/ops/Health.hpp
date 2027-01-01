@@ -66,6 +66,9 @@ struct EventsRequest {
 // are left out, and `omitted` says so. Nearness in time is all it tells, never a cause.
 [[nodiscard]] nlohmann::json events(const Actor& actor, const EventsRequest& request);
 
+// An audit message of a changed setting as the events tell it: without the tag of the code that wrote it.
+[[nodiscard]] std::string changeText(const std::string& message);
+
 inline constexpr std::uint64_t kDefaultEvents = 100;
 inline constexpr std::uint64_t kMaxEvents = 500;
 inline constexpr std::uint64_t kMaxEventRange = 90ull * 24 * 3600;

@@ -4,6 +4,7 @@
 // can be done, and the actions. What the server didn't send has no heading and no sentence.
 
 import React, { useMemo } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { StatusChip } from '@/components/ui/StatusChip'
 import { ChevronRightIcon, CircleCheckIcon } from '@/components/ui/icons'
@@ -26,6 +27,9 @@ import { BEFORE_SECONDS, beforeOpening } from '@/features/health/trends/moments'
 import { Happened, useEvents } from '@/features/health/trends/Happened'
 import { trendFor } from '@/features/health/trends/find'
 import { DAY_SECONDS, type DayTrends } from '@/features/health/trends/series'
+
+// What is most likely behind it (capability diag.likely). Apart: the vault's page shows findings, too.
+const Likely = dynamic(() => import('@/features/health/likely/Likely'))
 
 // What happened in the hour before it opened (capability health.evidence). Asked once, when somebody looks at the finding.
 const Around = ({ finding, openedAt, health }: { finding: Finding; openedAt: number; health: HealthFindings }) => {
@@ -100,6 +104,8 @@ const Body = ({
           ) : null}
         </dl>
       ) : null}
+
+      {(finding as { likely?: unknown }).likely ? <Likely finding={finding} /> : null}
 
       {trend ? (
         <figure className="rounded-card border border-line px-3 pt-3 pb-1.5" data-testid="inspector-chart">

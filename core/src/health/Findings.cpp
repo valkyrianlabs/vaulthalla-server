@@ -36,6 +36,11 @@ std::vector<Mark> readMarks() {
     }
 }
 
+// What is most likely behind it, when whoever asked may hear it (diag/guess).
+void addLikelyCauses(nlohmann::json& j, const Finding& finding) {
+    j["likely"] = finding.likely ? nlohmann::json(*finding.likely) : nlohmann::json(nullptr);
+}
+
 // The findings as the cards raise them now, with the dashboard's own status and counts.
 struct Raised {
     std::string status;
@@ -309,6 +314,7 @@ void to_json(nlohmann::json& j, const Finding& finding) {
         {"opened_count_7d", finding.opened7d ? nlohmann::json(*finding.opened7d) : nlohmann::json(nullptr)},
         {"explanation", cls ? nlohmann::json(cls->explanation) : nlohmann::json(nullptr)},
     };
+    addLikelyCauses(j, finding);
 }
 
 void to_json(nlohmann::json& j, const Snapshot& snapshot) {

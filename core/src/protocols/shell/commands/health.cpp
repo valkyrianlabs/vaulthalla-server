@@ -104,6 +104,11 @@ std::string format(const nlohmann::json& health) {
             out += "\n";
         }
         if (f.at("state") != "active") continue;
+        if (const auto& likely = f.at("likely"); !likely.is_null() && !likely.at("causes").empty()) {
+            const auto& cause = likely.at("causes").front();
+            out += std::string(cause.at("confidence") == "likely" ? "    most likely: " : "    possible: ") + cause.at("words").get<std::string>() +
+                   "\n      what speaks for it: vh diag explain " + f.at("class").get<std::string>() + "\n";
+        }
         if (const auto& explained = f.at("explanation"); !explained.is_null())
             for (const auto& step : explained.at("try")) out += "    - " + step.get<std::string>() + "\n";
         for (const auto& r : f.at("remedies"))

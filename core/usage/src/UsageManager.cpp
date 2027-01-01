@@ -42,6 +42,7 @@ UsageManager::UsageManager() {
     registerBook(peer_book::get(root_->weak_from_this()));
     registerBook(mirror_book::get(root_->weak_from_this()));
     registerBook(audit_book::get(root_->weak_from_this()));
+    registerBook(diag_book::get(root_->weak_from_this()));
     registerBook(health_book::get(root_->weak_from_this()));
     registerBook(recovery_book::get(root_->weak_from_this()));
     registerBook(recovery_book::getSnapshot(root_->weak_from_this()));

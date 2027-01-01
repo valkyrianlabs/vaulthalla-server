@@ -22,6 +22,7 @@ The Vaulthalla CLI is installed as `vh` and `vaulthalla`. Both invoke the same l
 | Task | Command | Reference |
 | --- | --- | --- |
 | Is the server healthy? | `vh status`, `vh health` | [vh health](/cli/health) |
+| What is wrong, and why? | `vh diag`, `vh diag explain <finding>` | [vh diag](/cli/diag) |
 | Add a person | `vh user create <name> --role <role>` | [vh user](/cli/user) |
 | Create a vault | `vh vault create <name> --local` or `--s3 ...` | [vh vault](/cli/vault) |
 | Give someone access to a vault | `vh vault role assign <vault> <role> --user <name>` | [vh vault](/cli/vault) |
