@@ -48,6 +48,9 @@ test('a failed sync is told for every metric, with its run; a server that doesnâ
   assert.deepEqual(h.moments.map(m => m.run?.id), [6, 7, 8, 9])
   assert.equal(runHref(h.moments[0].run!), '/vaults/4/sync?run=6')
   assert.deepEqual(h.open, [])
-  // One after another is one line, at the newest.
-  assert.deepEqual(grouped(h.moments).map(m => [m.title, m.run?.id, m.at]), [['A sync of Photos failed', 6, 140], ['A sync of vault 5 failed', 7, 150], ['2 syncs of Photos failed', 9, 170]])
+  // One after another is one line for each vault, at the newest.
+  assert.deepEqual(grouped(h.moments).map(m => [m.title, m.run?.id, m.at]), [['A sync of vault 5 failed', 7, 150], ['3 syncs of Photos failed', 9, 170]])
+  // Something else in between keeps them apart.
+  const apart = historyOf({ source: 'system.db' }, [100, 200], { events: [sync(170, 9), event('server_started', 160, { class: null }), sync(140, 6)] }, [], none)
+  assert.deepEqual(grouped(apart.moments).map(m => m.title), ['A sync of Photos failed', 'The server started', 'A sync of Photos failed'])
 })

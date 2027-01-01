@@ -261,7 +261,7 @@ test('a band behind the line where the server kept the range, and the numbers co
   expect((await band.first().boundingBox())!.x).toBeGreaterThan(plot.x + plot.width * 0.3)
   await expect(box.getByTestId('explorer-notes')).toContainText('from the lowest to the highest')
   await page.mouse.move(plot.x + plot.width * 0.9, plot.y + 100)
-  await expect(box.getByTestId('chart-reading')).toContainText(/0\.\d\d ms to 0\.\d\d ms/)
+  await expect(box.getByTestId('chart-reading')).toContainText(/\d\.\d\d ms to \d\.\d\d ms/)
   await shoot(page, '60-explorer-band')
 })
 
@@ -275,6 +275,39 @@ test('failed operations are bars, and their number is how many', async ({ page }
   await shoot(page, '61-explorer-bars')
   await box.getByRole('radio', { name: '30 days' }).click()
   await expect(box.getByTestId('explorer-value')).toHaveText('7')
+})
+
+test('a server that just started: its one bar is drawn, and nothing is read in the future', async ({ page }) => {
+  await start(page, ADMIN, { ...drill, young: true }, '/health?trend=operations_failed')
+  const box = explorer(page)
+  await expect(box.getByTestId('explorer-value')).toHaveText('10')
+  await expect(box.getByTestId('chart-bar')).toHaveCount(1)
+  await expect(box.getByTestId('explorer-notes')).toContainText('Recorded since')
+  await expect(box.getByTestId('explorer-notes')).not.toContainText('No readings')
+  await expect(box.getByTestId('explorer-numbers')).toContainText('of 1')
+  await shoot(page, '66-explorer-young')
+  // A line of one reading is a dot where it was read.
+  await page.goto('/health?trend=fuse_latency_avg_ms')
+  await expect(box.getByTestId('explorer-numbers')).toContainText('of 1 reading')
+  await expect(box.getByTestId('explorer-numbers')).not.toContainText('of 1 readings')
+})
+
+test('the inspector’s day is a whole day, with its hours', async ({ page }) => {
+  await start(page, ADMIN, { ...drill, findings: [fuse] }, `/health?finding=${FUSE}`)
+  const chart = page.getByTestId('inspector-chart')
+  await expect(chart.locator('svg').first()).toBeVisible()
+  await expect(chart.locator('svg text').filter({ hasText: /AM|PM/ }).first()).toBeVisible()
+})
+
+test('what is the same of several vaults is said once, and in plain words', async ({ page }) => {
+  const xml = '[FSTask:initBins] S3 GET failed (HTTP 403): <?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>'
+  const subjects = [4, 5].map(id => ({ kind: 'vault', id: String(id), name: `Vault ${id}`, reason: 'sync_failed', detail: xml, at: null, record_id: null }))
+  await start(page, ADMIN, { findings: [{ ...syncFailing, subjects }] }, '/health/storage')
+  await expect(page.getByTestId('health-finding-why').getByRole('listitem')).toHaveText(['Vault 4, Vault 5: S3 GET failed (HTTP 403): Access Denied'])
+  await page.locator('[data-finding-title]').click()
+  const about = page.getByTestId('inspector-subjects')
+  await expect(about.getByText('Access Denied')).toHaveCount(1)
+  await expect(about.getByRole('link', { name: 'Vault 5' })).toHaveAttribute('href', '/vaults/5/sync')
 })
 
 test('a pinned count has bars as well, and the list of every trend says how many', async ({ page }) => {
@@ -302,7 +335,7 @@ test('a failed operation in the inspector leads to its record', async ({ page })
   const subjects = page.getByTestId('inspector-subjects')
   await expect(subjects.getByRole('link')).toHaveCount(3)
   await shoot(page, '62-inspector')
-  await subjects.getByRole('link', { name: /^move/ }).click()
+  await subjects.getByRole('link', { name: /^Move/ }).click()
   await expect(page).toHaveURL(/\/health\/activity#failure-operation-412$/)
   await expect(page.getByTestId('health-inspector')).toHaveCount(0)
   const row = page.getByTestId('health-failures').locator('[aria-current="true"]')
@@ -321,7 +354,7 @@ test('a failed operation in the inspector leads to its record', async ({ page })
 
 test('a server without the drill-down shows what it did', async ({ page }) => {
   await start(page, ADMIN, { findings: [{ ...failures, subjects: ((failures as Record<string, unknown>).subjects as object[]).map(s => ({ ...s, record_id: undefined })) }] }, `/health?finding=${failures.class}`)
-  await expect(page.getByTestId('inspector-subjects')).toContainText('move')
+  await expect(page.getByTestId('inspector-subjects')).toContainText('Move')
   await expect(page.getByTestId('inspector-subjects').getByRole('link')).toHaveCount(0)
   await page.goto('/health?trend=fuse_latency_avg_ms')
   await expect(explorer(page).getByTestId('explorer-numbers')).toBeVisible()

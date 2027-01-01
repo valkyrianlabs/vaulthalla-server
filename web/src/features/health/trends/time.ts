@@ -87,7 +87,8 @@ export const coverageOf = (points: Sample[], [from, to]: [number, number]): Cove
   const late = (steps.length ? steps[Math.floor((steps.length - 1) / 2)] : 300) * 2.5
   const gaps = runs.slice(1).map((run, i) => ({ from: runs[i][runs[i].length - 1].at, to: run[0].at }))
   const last = runs[runs.length - 1]
-  const end = last[last.length - 1].at
+  // A bar covers its time to the end, though it is drawn around the middle.
+  const end = points[points.length - 1].to ?? last[last.length - 1].at
   if (to - end > late) gaps.push({ from: end, to })
   return { since: runs[0][0].at - from > late ? runs[0][0].at : null, gaps }
 }

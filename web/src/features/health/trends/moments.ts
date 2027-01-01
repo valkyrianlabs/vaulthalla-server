@@ -53,13 +53,15 @@ const KIND: Record<string, MomentKind> = {
 
 const failedSyncs = (name: string, times: number) => (times === 1 ? `A sync of ${name} failed` : `${times} syncs of ${name} failed`)
 
-// For a list: syncs of one vault that failed one after another are one line, which stands at the newest and leads to its run.
+// For a list: syncs of one vault that failed while nothing else happened are one line, which stands at the newest and leads to its
+// run. When a provider is down, several vaults fail in turn: each keeps its one line.
 export const grouped = (moments: Moment[]): (Moment & { times: number })[] => {
   const out: (Moment & { times: number })[] = []
   for (const m of moments) {
-    const before = out[out.length - 1]
-    const times = before?.run && m.run && before.run.vault === m.run.vault ? before.times + 1 : 1
-    if (times > 1) out.pop()
+    let i = out.length - 1
+    while (m.run && out[i]?.run && out[i].run!.vault !== m.run.vault) i--
+    const times = m.run && out[i]?.run ? out[i].times + 1 : 1
+    if (times > 1) out.splice(i, 1)
     out.push({ ...m, times, title: m.run ? failedSyncs(m.run.name, times) : m.title })
   }
   return out

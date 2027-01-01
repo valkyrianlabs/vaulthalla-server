@@ -48,3 +48,10 @@ test('the range of a point is read with it', () => {
   const ranged = parseTrends({ series: [{ key: 'x', points: [{ created_at: 1, value: 2, min: 1, avg: 2, max: 3 }] }] })
   assert.deepEqual(ranged.series.get('x')?.points, [{ t: 1, v: 2, min: 1, avg: 2, max: 3 }])
 })
+
+test('the step that is still running ends now, not in the future', () => {
+  const t = parseTrends({ checked_at: 1400, series: [{ key: 'x', points: pts(1, 2, 3) }] }).series.get('x')!
+  assert.deepEqual(t.points.map(p => p.t), [1000, 1300, 1400])
+  // Recording began where the first step did.
+  assert.equal(t.since, 700)
+})
