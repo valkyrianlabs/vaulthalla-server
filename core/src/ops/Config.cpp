@@ -23,6 +23,7 @@
 #include "rbac/permission/admin/S3Gateway.hpp"
 #include "rbac/resolver/admin/all.hpp"
 #include "protocols/device/Service.hpp"
+#include "protocols/ws/LogRedaction.hpp"
 #include "protocols/ws/Session.hpp"
 #include "runtime/Deps.hpp"
 #include "runtime/Manager.hpp"
@@ -34,6 +35,7 @@
 #include <array>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <cctype>
 #include <string>
 #include <utility>
@@ -146,50 +148,88 @@ bool guideKeepsLess(const Config& was, const Config& next) {
            next.auditing.trail.retention_days < was.auditing.trail.retention_days;
 }
 
+// A value of config.yaml as a sentence has it.
+std::string valueInWords(const std::optional<YAML::Node>& value) {
+    if (!value || value->IsNull()) return "not set";
+    if (value->IsScalar()) {
+        const auto& text = value->Scalar();
+        return text == "true" ? "on" : text == "false" ? "off" : text.empty() ? "not set" : text;
+    }
+    if (value->size() == 0) return "none";
+    std::string out;
+    if (value->IsMap())
+        for (const auto& entry : *value) out += (out.empty() ? "" : " ") + entry.first.Scalar() + " " + valueInWords(entry.second);
+    else
+        for (const auto& entry : *value) out += (out.empty() ? "" : " + ") + valueInWords(entry);
+    return out;
+}
+
+// What was saved, by whom. The sections it is about are told nowhere else.
+void tellChanges(const Actor& actor, const Config& was, const Config& now) {
+    for (const auto& change : changesInWords(was, now))
+        vh::audit::record({.action = "ops.config", .actor_id = actor->id, .actor = actor->name(), .details = {{"changed", change.settings}}},
+                          "[ops::config] " + actor->name() + " changed " + change.text);
+}
+
 // `restartGateway`: restart it even if s3_gateway.enabled is unchanged (the explicit enable/disable commands).
 // `trash`: the only one that changes trash.*; everybody else keeps what config.yaml has, also after an edit by hand.
-Config commit(Config next, const bool restartGateway = false, const vh::config::TrashConfig* trash = nullptr) {
+Config commit(const Actor& actor, Config next, const bool restartGateway = false, const vh::config::TrashConfig* trash = nullptr) {
     next.trash = trash ? *trash : vh::config::Registry::trash(true);
-    const bool gatewayWas = vh::config::Registry::get().s3_gateway.enabled;
-    const auto deviceServerWas = nlohmann::json(vh::config::Registry::get().device_server);
-    const bool sharingChanged = nlohmann::json(vh::config::Registry::get().sharing) != nlohmann::json(next.sharing);
-    const auto discoveryWas = vh::config::Registry::get().discovery;
-    const auto pricingWas = vh::config::Registry::get().pricing;
+    const auto was = vh::config::Registry::get();
+    const bool sharingChanged = nlohmann::json(was.sharing) != nlohmann::json(next.sharing);
     try {
         vh::config::Registry::save(next);
     } catch (const vh::config::file::SaveError& e) {
         throw Error(e.what());
     }
+    tellChanges(actor, was, next);
     // Share principals cached under the old switches (HTTP access, 15 s) must not outlive them.
     if (sharingChanged) {
         rbac::bumpPolicyEpoch();
-        log::Registry::audit()->info("[ops::config] sharing -> {}", nlohmann::json(next.sharing).dump());
         // The linked servers whose links go out here have to know its addresses.
         if (const auto links = vh::peer::linkService()) links->offerProxyToAll();
     }
-    if (restartGateway || next.s3_gateway.enabled != gatewayWas) {
+    if (restartGateway || next.s3_gateway.enabled != was.s3_gateway.enabled) {
         auto& runtime = runtime::Manager::instance();
         // Only a daemon that runs the gateway restarts it; elsewhere the change applies on the next start.
         if (runtime.getS3GatewayService()) runtime.restartService("S3GatewayService");
-        log::Registry::audit()->info("[ops::config] s3_gateway.enabled -> {}", next.s3_gateway.enabled);
+        if (next.s3_gateway.enabled == was.s3_gateway.enabled)
+            log::Registry::audit()->info("[ops::config] {} asked for the S3 gateway to be {}, as it was", actor->name(),
+                                         next.s3_gateway.enabled ? "on" : "off");
     }
     // The price catalog service picks up a new source policy, switch or source at once (#547).
-    if (next.discovery != discoveryWas)
-        log::Registry::audit()->info("[ops::config] service discovery -> {}", nlohmann::json(next.discovery).dump());
-    if (next.pricing != pricingWas || next.discovery != discoveryWas) {
-        log::Registry::audit()->info("[ops::config] pricing: enabled {} -> {}, source_policy '{}' -> '{}'", pricingWas.enabled,
-                                     next.pricing.enabled, vh::config::pricingSourcePolicyToString(pricingWas.source_policy),
-                                     vh::config::pricingSourcePolicyToString(next.pricing.source_policy));
-        vh::storage::s3::pricing::notifyPricingConfigChanged();
-    }
+    if (next.pricing != was.pricing || next.discovery != was.discovery) vh::storage::s3::pricing::notifyPricingConfigChanged();
     // The device listener rebinds in place (remote connections on/off); nothing else restarts.
-    if (nlohmann::json(next.device_server) != deviceServerWas) {
+    if (nlohmann::json(next.device_server) != nlohmann::json(was.device_server)) {
         if (const auto deviceServer = runtime::Manager::instance().getDeviceServer()) (void)deviceServer->applyConfig();
-        log::Registry::audit()->info("[ops::config] device_server -> {}", nlohmann::json(next.device_server).dump());
     }
     return next;
 }
 
+}
+
+std::vector<ToldChange> changesInWords(const Config& was, const Config& now) {
+    const auto before = vh::config::writableSections(was);
+    const auto all = vh::config::file::changes(before, vh::config::writableSections(now));
+    std::vector<ToldChange> out;
+    for (const auto* section : {"sharing", "discovery", "pricing", "device_server", "s3_gateway"}) {
+        ToldChange told;
+        std::vector<std::string> parts;
+        for (const auto& change : all) {
+            if (change.path.size() < 2 || change.path.front() != section) continue;
+            told.settings += (told.settings.empty() ? "" : ",") + change.name();
+            const auto name = change.name().substr(change.path.front().size() + 1);
+            parts.push_back(protocols::ws::isSensitiveLogKey(change.path.back())
+                                ? name + " (its value is not told)"
+                                : name + " from " + valueInWords(vh::config::file::at(before, change.path)) + " to " +
+                                      valueInWords(change.value));
+        }
+        if (parts.empty()) continue;
+        told.text = section + std::string(parts.size() == 1 ? "." : ": ");
+        for (std::size_t i = 0; i < parts.size(); ++i) told.text += (i == 0 ? "" : ", ") + parts[i];
+        out.push_back(std::move(told));
+    }
+    return out;
 }
 
 void validateSettings(const nlohmann::json& settings) {
@@ -345,7 +385,7 @@ Config saveSettings(const Actor& actor, const nlohmann::json& settings) {
     if (before.identity_check.all_vaults && !next.auth.identity_check.all_vaults)
         auth::identity::requireVerifiedForChange(std::nullopt);
     requireSesSession(emailBefore.ses, next.email.ses);
-    auto out = commit(std::move(next));
+    auto out = commit(actor, std::move(next));
     sesSignInChanged(actor, emailBefore.ses, out.email.ses);
     recordMfaPolicyChange(actor, before, out.auth);
     recordEmailChange(actor, emailBefore, operatorsBefore, out);
@@ -371,7 +411,7 @@ Config saveEmailSettings(const Actor& actor, const nlohmann::json& patch) {
     auto next = vh::config::Registry::get();
     const auto emailBefore = std::exchange(next.email, asked.email);
     const auto operatorsBefore = std::exchange(next.operator_emails, asked.operator_emails);
-    auto out = commit(next);
+    auto out = commit(actor, next);
     sesSignInChanged(actor, emailBefore.ses, out.email.ses);
     recordEmailChange(actor, emailBefore, operatorsBefore, out);
     return out;
@@ -381,7 +421,7 @@ void setTrash(const Actor& actor, const vh::config::TrashConfig& trash) {
     requireActor(actor);
     if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
     vh::config::validateTrash(trash);
-    (void)commit(vh::config::Registry::get(), false, &trash);
+    (void)commit(actor, vh::config::Registry::get(), false, &trash);
 }
 
 Config saveGuideSettings(const Actor& actor, const std::string& questions, const std::function<void(Config&)>& set) {
@@ -404,7 +444,7 @@ Config saveGuideSettings(const Actor& actor, const std::string& questions, const
         auth::stepup::requireForSetupGuide();
     else
         auth::stepup::require(auth::stepup::Family::Settings);
-    auto out = commit(next);
+    auto out = commit(actor, next);
     recordMfaPolicyChange(actor, was.auth, out.auth);
 
     nlohmann::json details{{"questions", questions}, {"changed", changed}};
@@ -425,7 +465,7 @@ Config setDeviceRemote(const Actor& actor, const bool enabled) {
     if (enabled && !next.device_server.remote)
         auth::stepup::require(auth::stepup::Family::DeviceTrust, std::string("device.remote.enable"));
     next.device_server.remote = enabled;
-    return commit(next);
+    return commit(actor, next);
 }
 
 Config setPricingSourcePolicy(const Actor& actor, const vh::config::PricingSourcePolicy policy) {
@@ -436,7 +476,7 @@ Config setPricingSourcePolicy(const Actor& actor, const vh::config::PricingSourc
     auto next = vh::config::Registry::get();
     if (next.pricing.source_policy == policy) return next;
     next.pricing.source_policy = policy;
-    return commit(next);
+    return commit(actor, next);
 }
 
 Config setGatewayEnabled(const Actor& actor, const bool enabled) {
@@ -446,7 +486,7 @@ Config setGatewayEnabled(const Actor& actor, const bool enabled) {
         throw Denied("admin.s3_gateway.manage_service is required to enable or disable the S3 gateway");
     auto next = vh::config::Registry::get();
     next.s3_gateway.enabled = enabled;
-    return commit(next, true);
+    return commit(actor, next, true);
 }
 
 }

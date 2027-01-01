@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = 'e68ad689b3ef55f36adb22006e7ea7910876e5ee1c0e3a3df6d8b2b3dad4dee7'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'a6e6f05d05bac3a0cf9cb6a04de1b980260f370ea5a35d7f10f03a95be2e3be5'
+export const WS_MODELS_HASH = 'dcd6b2f4f64df4ab3bbaaa6992fd561b350e1522022833d7197e4bcf0a759b6b'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -3548,6 +3548,7 @@ export interface WsModels {
     id: number
     run_uuid: string
     remote_id: number | null
+    remote_name?: string | null
     status: 'pending' | 'running' | 'success' | 'stalled' | 'error' | 'cancelled'
     trigger: 'schedule' | 'manual' | 'startup' | 'webhook' | 'retry'
     retry_attempt: number

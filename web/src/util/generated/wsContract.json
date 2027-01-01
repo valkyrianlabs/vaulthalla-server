@@ -24033,6 +24033,15 @@
           ]
         },
         {
+          "description": "That remote's name in the vault, such as b2.",
+          "name": "remote_name",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
           "enum": [
             "pending",
             "running",
@@ -24100,7 +24109,7 @@
           ]
         },
         {
-          "description": "null without ended_at.",
+          "description": "null without ended_at, and when the server's stop cut the run short: nobody saw it end.",
           "minimum": 0,
           "name": "duration_seconds",
           "required": true,
@@ -37045,7 +37054,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "a6e6f05d05bac3a0cf9cb6a04de1b980260f370ea5a35d7f10f03a95be2e3be5",
+  "models_hash": "dcd6b2f4f64df4ab3bbaaa6992fd561b350e1522022833d7197e4bcf0a759b6b",
   "protocol": {
     "min": 1,
     "version": 1

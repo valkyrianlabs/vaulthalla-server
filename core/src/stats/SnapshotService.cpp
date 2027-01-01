@@ -943,27 +943,37 @@ void SnapshotService::addFailedOperations(db::query::stats::SampleBatch& batch, 
     const auto since = std::max(db::query::stats::MetricSamples::lastWindowEnd(key, vaultId).value_or(until - intervalSeconds),
                                 until - std::min(until, furthest));
     if (since >= until) return;
-    // Only a delta: the rollups add them up, where a last value would be that of the last minute. A total has no band.
-    batch.metrics.push_back({
-        .scope = vaultId ? "vault" : "system",
-        .vaultId = vaultId,
-        .metricKey = key,
-        .seriesKey = "",
-        .seriesLabel = "Failed operations",
-        .unit = "count",
-        .snapshotType = vaultId ? "vault.operations" : "system.operations",
-        .windowStart = since,
-        .windowEnd = until,
-        .windowSeconds = static_cast<std::uint32_t>(until - since),
-        .sampleCount = 1,
-        .valueMin = std::nullopt,
-        .valueAvg = std::nullopt,
-        .valueMax = std::nullopt,
-        .valueLast = std::nullopt,
-        .deltaValue = static_cast<double>(db::query::stats::OperationStats::failedBetween(vaultId, since, until)),
-        .ratePerSecond = std::nullopt,
-        .tags = nlohmann::json::object(),
-    });
+    // One sample for each five minutes of the shortest rollup it reaches into, so that a failure stands where it happened and not where
+    // it was counted: a vault's are counted once an hour.
+    constexpr std::uint32_t kSlot = 300;
+    const auto failed = db::query::stats::OperationStats::failedBetween(vaultId, since, until, kSlot);
+    for (auto from = since; from < until;) {
+        const auto slot = from / kSlot * kSlot;
+        const auto to = std::min<std::uint64_t>(until, slot + kSlot);
+        const auto found = failed.find(slot);
+        // Only a delta: the rollups add them up, where a last value would be that of the last minute. A total has no band.
+        batch.metrics.push_back({
+            .scope = vaultId ? "vault" : "system",
+            .vaultId = vaultId,
+            .metricKey = key,
+            .seriesKey = "",
+            .seriesLabel = "Failed operations",
+            .unit = "count",
+            .snapshotType = vaultId ? "vault.operations" : "system.operations",
+            .windowStart = from,
+            .windowEnd = to,
+            .windowSeconds = static_cast<std::uint32_t>(to - from),
+            .sampleCount = 1,
+            .valueMin = std::nullopt,
+            .valueAvg = std::nullopt,
+            .valueMax = std::nullopt,
+            .valueLast = std::nullopt,
+            .deltaValue = found == failed.end() ? 0.0 : static_cast<double>(found->second),
+            .ratePerSecond = std::nullopt,
+            .tags = nlohmann::json::object(),
+        });
+        from = to;
+    }
 }
 
 void SnapshotService::purgeOldSnapshots() {

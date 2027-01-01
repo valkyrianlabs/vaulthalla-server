@@ -199,7 +199,7 @@ CommandResult handleUserMfa(const CommandCall& call) {
     if (isCommandMatch({"user", "mfa", "status"}, sub)) return mfaStatus(subcall);
     if (isCommandMatch({"user", "mfa", "reset"}, sub)) return mfaReset(subcall);
     if (isCommandMatch({"user", "mfa", "require"}, sub)) return mfaRequire(subcall);
-    return invalid(call.constructFullArgs(), "Unknown user mfa subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 bool isUserMatch(const std::string& cmd, const std::string_view input) {
@@ -219,7 +219,7 @@ CommandResult handleUser(const CommandCall& call) {
     if (isUserMatch("list", sub) || isUserMatch("ls", sub)) return listUsers(subcall);
     if (isUserMatch("mfa", sub)) return handleUserMfa(subcall);
 
-    return invalid(call.constructFullArgs(), "Unknown user subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

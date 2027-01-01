@@ -314,7 +314,7 @@ CommandResult handleAdmin(const CommandCall& call) {
     if (isCommandMatch({"upstream", "admin", "enable"}, sub)) return adminEnable(subcall);
     if (isCommandMatch({"upstream", "admin", "disable"}, sub)) return adminDisable(subcall);
     if (isCommandMatch({"upstream", "admin", "status"}, sub)) return adminStatus(subcall);
-    return invalid(call.constructFullArgs(), "Unknown upstream admin subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult buckets(const CommandCall& call) {
@@ -480,7 +480,7 @@ CommandResult handleEvents(const CommandCall& call) {
     if (isCommandMatch({"upstream", "events", "disable"}, sub)) return eventsDisable(subcall);
     if (isCommandMatch({"upstream", "events", "repair"}, sub)) return eventsRepair(subcall);
     if (isCommandMatch({"upstream", "events", "status"}, sub)) return eventsStatus(subcall);
-    return invalid(call.constructFullArgs(), "Unknown upstream events subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult audit(const CommandCall& call) {
@@ -509,7 +509,7 @@ CommandResult handleUpstream(const CommandCall& call) {
     if (isCommandMatch({"upstream", "cleanup"}, sub)) return cleanup(subcall);
     if (isCommandMatch({"upstream", "events"}, sub)) return handleEvents(subcall);
     if (isCommandMatch({"upstream", "audit"}, sub)) return audit(subcall);
-    return invalid(call.constructFullArgs(), "Unknown upstream subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

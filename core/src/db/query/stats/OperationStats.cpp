@@ -159,13 +159,16 @@ std::shared_ptr<::vh::stats::model::OperationStats> OperationStats::snapshotForV
     });
 }
 
-std::uint64_t OperationStats::failedBetween(const std::optional<std::uint32_t> vaultId, const std::uint64_t since,
-                                            const std::uint64_t until) {
+std::map<std::uint64_t, std::uint64_t> OperationStats::failedBetween(const std::optional<std::uint32_t> vaultId, const std::uint64_t since,
+                                                                     const std::uint64_t until, const std::uint32_t slot) {
     return Transactions::exec("OperationStats::failedBetween", [&](pqxx::work& txn) {
-        pqxx::params p{static_cast<long long>(since), static_cast<long long>(until)};
+        pqxx::params p{static_cast<long long>(since), static_cast<long long>(until), static_cast<long long>(slot)};
         if (vaultId) p.append(*vaultId);
-        return txn.exec(pqxx::prepped{vaultId ? "operation_stats.vault_failed_between" : "operation_stats.system_failed_between"}, p)
-            .one_field_ref().as<std::uint64_t>();
+        std::map<std::uint64_t, std::uint64_t> out;
+        for (const auto& row : txn.exec(pqxx::prepped{vaultId ? "operation_stats.vault_failed_between"
+                                                              : "operation_stats.system_failed_between"}, p))
+            out.emplace(row[0].as<std::uint64_t>(), row[1].as<std::uint64_t>());
+        return out;
     });
 }
 

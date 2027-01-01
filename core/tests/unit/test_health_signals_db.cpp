@@ -8,11 +8,13 @@
 
 #include "config/Registry.hpp"
 #include "db/query/stats/DbStats.hpp"
+#include "db/query/stats/RetentionStats.hpp"
 #include "db/query/sync/Event.hpp"
 #include "db/query/sync/Stats.hpp"
 #include "ops/Vaults.hpp"
 #include "stats/model/DashboardOverview.hpp"
 #include "stats/model/DbStats.hpp"
+#include "stats/model/RetentionStats.hpp"
 #include "stats/model/VaultSyncHealth.hpp"
 #include "sync/model/Event.hpp"
 #include "vault/model/Vault.hpp"
@@ -348,6 +350,57 @@ TEST_F(SyncFindingsDbTest, AVaultWhoseRunsKeepStallingIsToldWithTheReason) {
     EXPECT_TRUE(raised("system.storage.sync_stalling"));
     began(10, "success", first);
     EXPECT_FALSE(raised("system.storage.sync_stalling"));
+}
+
+TEST_F(SyncFindingsDbTest, AStoppedBucketIsToldByItsVaultsName) {
+    sql("UPDATE vault_remote SET stopped_at = CURRENT_TIMESTAMP WHERE id = $1", pqxx::params{bucket()});
+    const auto stopped = raised("system.storage.bucket_stopped");
+    ASSERT_TRUE(stopped);
+    EXPECT_NE(stopped->message.find("vault \"" + name() + "\""), std::string::npos) << stopped->message;
+    ASSERT_EQ(stopped->why.subjects.size(), 1u);
+    EXPECT_EQ(stopped->why.subjects.front().name, name());
+}
+
+// The sync history is cleaned once an hour and the audit trail once a day, so there is always something just past its time.
+TEST_F(SyncRunTruthDbTest, WhatWaitsForTheNextCleanupIsNotLate) {
+    const auto& cfg = config::Registry::get();
+    const auto stats = [] { return db::query::stats::RetentionStats::snapshot(); };
+    const auto before = stats();
+    const auto kept = static_cast<int>(cfg.sync.event_audit_retention_days) * 86400;
+    const auto trail = static_cast<long long>(cfg.auditing.trail.retention_days.count()) * 86400;
+    const auto expiry = static_cast<long long>(cfg.caching.thumbnails.expiry_days) * 86400;
+    const auto audited = [](const long long ago) {
+        sql("INSERT INTO audit_event (seq, occurred_us, level, action, outcome, message, prev_hash, hash) SELECT LEAST(MIN(seq), 0) - 1, "
+            "((EXTRACT(EPOCH FROM CURRENT_TIMESTAMP) - $1::bigint) * 1000000)::bigint, 'info', 'test', 'info', 'x', decode(repeat('00', 32), 'hex'), "
+            "decode(repeat('00', 32), 'hex') FROM audit_event", pqxx::params{ago});
+    };
+    const auto file = sql("INSERT INTO fs_entry (vault_id, parent_id, name, path, created_by, last_modified_by) "
+                          "SELECT $1, MIN(id), 'f', '/f', $2, $2 FROM fs_entry WHERE vault_id = $1 RETURNING id",
+                          pqxx::params{vaultId, superUser->id}).one_field_ref().as<unsigned int>();
+    sql("INSERT INTO files (fs_entry_id, size_bytes, encryption_iv, encrypted_with_key_version, object_uid) "
+        "VALUES ($1, 1, '', 1, gen_random_uuid())", pqxx::params{file});
+    const auto cached = [&](const long long ago, const std::string& path) {
+        sql("INSERT INTO cache_index (vault_id, file_id, path, type, size, last_accessed) VALUES ($1, $4, $2, 'thumbnail', 1, "
+            "CURRENT_TIMESTAMP - $3::bigint * INTERVAL '1 second')", pqxx::params{vaultId, path, ago, file});
+    };
+    began(kept + 3000, "success");
+    audited(trail + 80000);
+    cached(expiry + 600, "/a");
+    auto now = stats();
+    EXPECT_EQ(now->syncEventsPastRetentionCount, 0u);
+    EXPECT_EQ(now->auditLogEntriesPastRetentionCount, before->auditLogEntriesPastRetentionCount);
+    EXPECT_EQ(now->cacheEntriesExpired, before->cacheEntriesExpired);
+
+    began(kept + 3 * 86400, "success");
+    audited(trail + 3 * 86400);
+    cached(expiry + 3 * 86400, "/b");
+    now = stats();
+    EXPECT_EQ(now->syncEventsPastRetentionCount, 1u) << "two cleanups and more went by";
+    EXPECT_EQ(now->auditLogEntriesPastRetentionCount, before->auditLogEntriesPastRetentionCount + 1);
+    EXPECT_EQ(now->cacheEntriesExpired, before->cacheEntriesExpired + 1);
+    EXPECT_EQ(now->cleanupStatus, "warning");
+    EXPECT_EQ(db::query::stats::RetentionStats::snapshotForVault(vaultId)->syncEventsPastRetentionCount, 1u);
+    sql("DELETE FROM cache_index WHERE vault_id = $1", pqxx::params{vaultId});
 }
 
 // Files that wait for a decision, a stopped bucket, a price budget and a restricted bucket have findings of their own.

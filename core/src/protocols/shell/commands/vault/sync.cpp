@@ -914,7 +914,7 @@ static std::string syncRunsText(const nlohmann::json& page) {
     const auto& runs = page.at("runs");
     if (runs.empty()) return "No sync runs recorded in this time.\n";
     const auto count = [](const nlohmann::json& run, const char* key) { return std::to_string(run.at(key).get<std::uint64_t>()); };
-    Table table({{"ID", Align::Right}, {"STARTED (UTC)"}, {"TOOK", Align::Right}, {"STATUS"}, {"TRIGGER"}, {"BUCKET", Align::Right},
+    Table table({{"ID", Align::Right}, {"STARTED (UTC)"}, {"TOOK", Align::Right}, {"STATUS"}, {"TRIGGER"}, {"BUCKET"},
                  {"OPS", Align::Right}, {"FAILED", Align::Right}, {"CONFLICTS", Align::Right}, {"UP", Align::Right},
                  {"DOWN", Align::Right}});
     std::string why;
@@ -922,7 +922,7 @@ static std::string syncRunsText(const nlohmann::json& page) {
         const auto& took = run.at("duration_seconds");
         table.add_row({count(run, "id"), timestampToString(run.at("started_at").get<std::time_t>()),
                        took.is_null() ? "-" : std::to_string(took.get<std::uint64_t>()) + "s", run.at("status").get<std::string>(),
-                       run.at("trigger").get<std::string>(), run.at("remote_id").is_null() ? "-" : count(run, "remote_id"),
+                       run.at("trigger").get<std::string>(), run.at("remote_name").is_null() ? "-" : run.at("remote_name").get<std::string>(),
                        count(run, "num_ops_total"), count(run, "num_failed_ops"), count(run, "num_conflicts"),
                        units::sizeText(run.at("bytes_up").get<std::uint64_t>()),
                        units::sizeText(run.at("bytes_down").get<std::uint64_t>())});
@@ -1105,5 +1105,5 @@ CommandResult commands::vault::handle_sync(const CommandCall& call) {
     if (isVaultSyncMatch("dry-run", arg) || isVaultSyncMatch("dryrun", arg) || isVaultSyncMatch("plan", arg))
         return handle_vault_sync_dry_run(subcall);
 
-    return invalid(call.constructFullArgs(), "vault sync: unknown subcommand: '" + std::string(arg) + "'");
+    return unknownSubcommand(call, arg);
 }

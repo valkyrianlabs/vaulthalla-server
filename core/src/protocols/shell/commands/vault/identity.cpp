@@ -81,7 +81,7 @@ CommandResult handle_vault_identity(const CommandCall& call) {
     if (subcall.positionals.empty()) return usage(subcall.constructFullArgs());
     if (isCommandMatch({"vault", "identity", "status"}, sub)) return identity_cli::run(subcall, "status");
     if (isCommandMatch({"vault", "identity", "set"}, sub)) return identity_cli::run(subcall, "set");
-    return invalid(call.constructFullArgs(), "Unknown vault identity subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

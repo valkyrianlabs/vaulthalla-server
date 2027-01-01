@@ -121,7 +121,7 @@ CommandResult handleClient(const CommandCall& call) {
                      [&] { return op::removeClient(subcall.user, channel(), subcall.positionals.at(0)); },
                      [](const std::size_t n) { return fmt::format("Removed; {} connected app(s) disconnected.\n", n); });
     }
-    return invalid(call.constructFullArgs(), "Unknown connector client subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handleConnector(const CommandCall& call) {
@@ -192,7 +192,7 @@ CommandResult handleConnector(const CommandCall& call) {
         }, [](const std::size_t n) { return fmt::format("{} connected app(s) disconnected.\n", n); });
     }
     if (is("client")) return handleClient(subcall);
-    return invalid(call.constructFullArgs(), "Unknown connector subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

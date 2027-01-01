@@ -64,7 +64,7 @@ CommandResult handle_vault_replica(const CommandCall& call) {
     if (call.positionals.empty() || hasKey(call, "help") || hasKey(call, "h")) return usage(call.constructFullArgs());
     const auto [sub, subcall] = descend(call);
     if (!isCommandMatch({"vault", "replica", "remove"}, sub))
-        return invalid(call.constructFullArgs(), "Unknown vault replica subcommand: '" + std::string(sub) + "'");
+        return unknownSubcommand(call, sub);
     const auto book = resolveUsage({"vault", "replica", "remove"});
     validatePositionals(subcall, book);
     const bool json = hasFlag(subcall, book->resolveFlag("json_output")->aliases);

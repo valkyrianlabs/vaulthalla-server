@@ -388,7 +388,7 @@ CommandResult handleRemote(const CommandCall& call) {
                                                : "Remote device connections are off.\n") + listenerText(s);
                      });
     }
-    return invalid(call.constructFullArgs(), "Unknown device remote subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handleDevice(const CommandCall& call) {
@@ -405,7 +405,7 @@ CommandResult handleDevice(const CommandCall& call) {
     if (is("scope")) return handleScope(subcall);
     if (is("scopes")) return handleScopes(subcall);
     if (is("remote")) return handleRemote(subcall);
-    return invalid(call.constructFullArgs(), "Unknown device subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

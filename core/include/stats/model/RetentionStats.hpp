@@ -30,6 +30,8 @@ struct RetentionStats {
     std::uint64_t trashedFilesPastRetentionCount = 0;
     std::uint64_t trashedBytesPastRetention = 0;
 
+    // "Past retention" and "expired": so long past their time that a cleanup should have taken them (RetentionStats.cpp,
+    // cleanupGraceSeconds; the trash has a day). What merely waits for the next cleanup isn't counted.
     std::uint64_t syncEventsTotal = 0;
     std::uint64_t syncEventsPastRetentionCount = 0;
 
@@ -44,6 +46,7 @@ struct RetentionStats {
     std::uint64_t cacheBytesTotal = 0;
     std::uint64_t cacheEvictionCandidates = 0;
     std::uint64_t cacheEntriesExpired = 0;
+    std::uint64_t cacheBytesSettled = 0;      // of previews that are there since before the last cleanups; not in to_json
 
     std::uint64_t checkedAt = 0;
 

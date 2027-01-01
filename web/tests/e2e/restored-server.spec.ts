@@ -40,7 +40,7 @@ const server = (vaults: ReturnType<typeof ahead>[], unasked: unknown[] = []) => 
   const second = () => state.vaults.some(v => v.buckets.some(b => b.moved_at !== null))
   const card = () => ({
     id: 'system.storage', title: 'Storage', severity: state.waiting ? 'error' : 'healthy', available: true, summary: '', metrics: [], warnings: [],
-    errors: state.waiting ? [{ code: 'system.storage.bucket_ahead', severity: 'error', title: 'A bucket is newer than this server', message: 'The buckets of vaults 5 and 6 hold a newer state than this server remembers.' }] : [],
+    errors: state.waiting ? [{ code: 'system.storage.bucket_ahead', severity: 'error', title: 'A bucket is newer than this server', message: 'The buckets of vaults "photos" and "films" hold a newer state than this server remembers.' }] : [],
   })
   const answer = (frame: Frame): Answer | undefined => {
     const p = frame.payload ?? {}

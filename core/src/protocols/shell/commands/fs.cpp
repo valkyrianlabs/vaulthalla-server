@@ -756,7 +756,7 @@ CommandResult handleTier(const CommandCall& call) {
     std::string verb;
     for (const auto* v : {"set", "clear", "show", "apply"})
         if (isCommandMatch({"fs", "tier", v}, sub)) verb = v;
-    if (verb.empty()) return invalid(call.constructFullArgs(), "Unknown fs tier subcommand: '" + std::string(sub) + "'");
+    if (verb.empty()) return unknownSubcommand(call, sub);
 
     const auto prefix = "fs tier " + verb;
     const auto usage = resolveUsage({"fs", "tier", verb});
@@ -999,7 +999,7 @@ CommandResult handleKeep(const CommandCall& call) {
     std::string verb;
     for (const auto* v : {"set", "clear", "show"})
         if (isCommandMatch({"fs", "keep", v}, sub)) verb = v;
-    if (verb.empty()) return invalid(call.constructFullArgs(), "Unknown fs keep subcommand: '" + std::string(sub) + "'");
+    if (verb.empty()) return unknownSubcommand(call, sub);
     const auto prefix = "fs keep " + verb;
     CommandResult refused;
     const auto at = vaultAndPath(subcall, {"fs", "keep", verb}, prefix, verb == "set" ? " [--off] [--yes]" : "", refused);
@@ -1081,7 +1081,7 @@ CommandResult handleFs(const CommandCall& call) {
     if (isCommandMatch({"fs", "keep"}, sub)) return handleKeep(subcall);
     if (isCommandMatch({"fs", "store"}, sub)) return handleStore(subcall);
     if (isCommandMatch({"fs", "free"}, sub)) return handleFree(subcall);
-    return invalid(call.constructFullArgs(), "Unknown fs subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

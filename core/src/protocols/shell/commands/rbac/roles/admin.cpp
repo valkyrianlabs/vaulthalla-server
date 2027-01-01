@@ -85,6 +85,6 @@ namespace vh::protocols::shell::commands::rbac::roles::admin {
         if (is_admin_role_match("info", sub)) return handle_info(subcall);
         if (is_admin_role_match("list", sub)) return handle_list(subcall);
 
-        return invalid(call.constructFullArgs(), "Unknown admin roles subcommand: '" + std::string(sub) + "'");
+        return unknownSubcommand(call, sub);
     }
 }

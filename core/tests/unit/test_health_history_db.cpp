@@ -6,11 +6,14 @@
 #include "../helpers/db_suite.hpp"
 #include "../helpers/identities.hpp"
 #include "audit/Trail.hpp"
+#include "config/Registry.hpp"
 #include "db/query/health/FindingEvent.hpp"
 #include "db/query/health/FindingState.hpp"
 #include "db/query/sync/Event.hpp"
 #include "health/Findings.hpp"
 #include "health/History.hpp"
+#include "log/Registry.hpp"
+#include "ops/Config.hpp"
 #include "ops/Error.hpp"
 #include "ops/Health.hpp"
 #include "ops/Stats.hpp"
@@ -228,6 +231,31 @@ TEST_F(HealthHistoryDb, TheTimelineMergesEverySourceNewestFirst) {
     session->user = superUser;
     EXPECT_EQ(protocols::ws::handler::Health::eventsList(json{{"limit", 1}}, session).at("events").size(), 1u);
     EXPECT_THROW((void)protocols::ws::handler::Health::eventsList(json{{"limit", "x"}}, session), ops::Invalid);
+}
+
+TEST_F(HealthHistoryDb, AChangedSettingIsToldInWords) {
+    const auto now = static_cast<std::uint64_t>(std::time(nullptr));
+    const auto was = config::Registry::get();
+    nlohmann::json settings = was;
+    settings["device_server"]["max_connections"] = was.device_server.max_connections + 1;
+    settings["sharing"]["enable_anonymous"] = !was.sharing.enable_anonymous;
+    (void)ops::config::saveSettings(superUser, settings);
+    log::Registry::audit()->info("[ops::config] discovery -> {}", R"({"max_hops":3})");   // as older servers wrote it
+    ASSERT_TRUE(vh::audit::Trail::instance()->flushNow());
+    std::vector<std::string> told;
+    const auto timeline = ops::health::events(superUser, {.since = now - 5});
+    for (const auto& e : timeline.at("events"))
+        if (e.at("kind") == "config_changed" && e.at("action") == "ops.config") told.push_back(e.at("message"));
+    (void)ops::config::saveSettings(superUser, nlohmann::json(was));
+    const auto who = "[ops::config] " + superUser->name();
+    const auto limit = was.device_server.max_connections;
+    std::ranges::sort(told);
+    std::vector<std::string> wanted{
+        who + " changed device_server.max_connections from " + std::to_string(limit) + " to " + std::to_string(limit + 1),
+        who + " changed sharing.enable_anonymous from " + (was.sharing.enable_anonymous ? "on to off" : "off to on"),
+        "[ops::config] discovery was changed"};
+    std::ranges::sort(wanted);
+    EXPECT_EQ(told, wanted);
 }
 
 TEST_F(HealthHistoryDb, TheListCarriesTheHistoryAndTheExplanation) {

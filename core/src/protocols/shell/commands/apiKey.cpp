@@ -144,7 +144,7 @@ static CommandResult handle_key(const CommandCall &call) {
     if (isAPIKeyMatch("delete", sub)) return handleDeleteAPIKey(subcall);
     if (isAPIKeyMatch("info", sub)) return handleAPIKeyInfo(subcall);
 
-    return invalid(call.constructFullArgs(), "Unknown api-key subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 void commands::registerAPIKeyCommands(const std::shared_ptr<Router> &r) {

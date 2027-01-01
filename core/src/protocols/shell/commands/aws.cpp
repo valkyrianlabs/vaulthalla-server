@@ -114,7 +114,7 @@ CommandResult handleAuthority(const CommandCall& call) {
             return std::string("The new certificate authority was dropped; the old one stays in use.\n");
         });
     if (is("remove")) return handleRemove(subcall);
-    return invalid(call.constructFullArgs(), "Unknown aws authority subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handleSetup(const CommandCall& call) {
@@ -142,7 +142,7 @@ CommandResult handleAws(const CommandCall& call) {
     const auto [sub, subcall] = descend(call);
     if (isCommandMatch({"aws", "setup"}, sub)) return handleSetup(subcall);
     if (isCommandMatch({"aws", "authority"}, sub)) return handleAuthority(subcall);
-    return invalid(call.constructFullArgs(), "Unknown aws subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

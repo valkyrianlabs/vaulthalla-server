@@ -403,8 +403,7 @@ CommandResult handleSync(const CommandCall& call) {
         return usage(call.constructFullArgs());
     const auto [sub, subcall] = descend(call);
     if (isCommandMatch({"sync", "resolve"}, sub)) return handleResolve(subcall);
-    return invalid(call.constructFullArgs(), "sync: unknown subcommand: '" + std::string(sub) +
-                                                 "' (a vault's sync settings are under 'vh vault sync')");
+    return unknownSubcommand(call, sub, "A vault's sync settings are under 'vh vault sync'.");
 }
 
 } // namespace

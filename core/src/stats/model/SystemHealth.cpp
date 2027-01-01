@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <map>
 #include <nlohmann/json.hpp>
 #include <pqxx/pqxx>
 
@@ -259,7 +260,7 @@ std::vector<SystemHealthConcern> systemHealthConcerns(const SystemHealth& health
             if (c.severity == "info") continue;
             message += (message.empty() ? "" : " ") + c.detail;
             if (!c.detail.empty() && !c.detail.ends_with('.')) message += ".";
-            if (c.vault_id) subjects.push_back(health::vaultSubject(*c.vault_id, c.code, text(c.detail)));
+            if (c.vault_id) subjects.push_back(health::vaultSubject(*c.vault_id, c.code, text(c.detail), c.vault_name));
             else subjects.push_back({.kind = "managed_storage", .reason = c.code, .detail = text(c.detail)});
         }
         if (!subjects.empty()) {
@@ -459,9 +460,13 @@ SystemHealth SystemHealth::snapshot() {
             log::Registry::vaulthalla()->warn("[SystemHealth] account recovery key check failed: {}", e.what());
         }
         try {
-            for (const auto& issue : ops::cloud_storage::health())
-                out.cloudStorage.push_back(
-                    {.code = issue.code, .severity = issue.severity, .vault_id = issue.vault_id, .detail = issue.detail});
+            const auto issues = ops::cloud_storage::health();
+            const auto names = issues.empty() ? std::map<std::uint32_t, std::string>{} : db::query::vault::Vault::names();
+            for (const auto& issue : issues) {
+                const auto name = issue.vault_id ? names.find(*issue.vault_id) : names.end();
+                out.cloudStorage.push_back({.code = issue.code, .severity = issue.severity, .vault_id = issue.vault_id,
+                                            .detail = issue.detail, .vault_name = name == names.end() ? "" : name->second});
+            }
         } catch (const std::exception& e) {
             unknown("system.health.managed_storage");
             log::Registry::vaulthalla()->warn("[SystemHealth] managed storage check failed: {}", e.what());

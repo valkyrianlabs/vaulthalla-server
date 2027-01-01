@@ -336,6 +336,14 @@ std::vector<Vault::VaultPtr> Vault::listLiveVaults() {
     });
 }
 
+std::map<std::uint32_t, std::string> Vault::names() {
+    return Transactions::exec("Vault::names", [&](pqxx::work& txn) {
+        std::map<std::uint32_t, std::string> out;
+        for (const auto& row : txn.exec("SELECT id, name FROM vault")) out.emplace(row[0].as<std::uint32_t>(), row[1].as<std::string>());
+        return out;
+    });
+}
+
 std::vector<Vault::VaultPtr> Vault::listUserVaults(const unsigned int userId, const std::optional<vh::vault::model::VaultType>& type, ListQueryParams&& params) {
     return Transactions::exec("Vault::listUserVaults", [&](pqxx::work& txn) {
         std::string sql;

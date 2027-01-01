@@ -546,7 +546,7 @@ static CommandResult handle_secrets(const CommandCall& call) {
     if (isSecretsMatch("set", sub)) return handle_secrets_set(subcall);
     if (isSecretsMatch("export", sub)) return handle_secrets_export(subcall);
 
-    return invalid(call.constructFullArgs(), "Unknown secrets subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 void commands::registerSecretsCommands(const std::shared_ptr<Router>& r) {

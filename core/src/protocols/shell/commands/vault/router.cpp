@@ -46,7 +46,7 @@ static CommandResult handle_vault(const CommandCall& call) {
     if (isVaultMatch("identity", sub)) return handle_vault_identity(subcall);
     if (isVaultMatch("opaque", sub)) return handle_vault_opaque(subcall);
 
-    return invalid(call.constructFullArgs(), "Unknown vault subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 void commands::vault::registerCommands(const std::shared_ptr<Router>& r) {

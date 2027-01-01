@@ -191,7 +191,7 @@ CommandResult handle_vault_opaque(const CommandCall& call) {
     if (isCommandMatch({"vault", "opaque", "list"}, sub)) return opaque_cli::list(subcall);
     if (isCommandMatch({"vault", "opaque", "info"}, sub)) return opaque_cli::info(subcall);
     if (isCommandMatch({"vault", "opaque", "dump"}, sub)) return opaque_cli::dump(subcall);
-    return invalid(call.constructFullArgs(), "Unknown vault opaque subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

@@ -8,7 +8,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <ctime>
 #include <exception>
+#include <optional>
 #include <string>
 
 namespace vh::ops::stats {
@@ -21,6 +24,12 @@ bool ownsVault(const Actor& actor, const std::uint32_t vaultId) {
     } catch (const std::exception&) {
         return false;
     }
+}
+
+// Nobody saw the end of a run that the server's stop cut short, so it has no length: what stands for its end is its last sign of life.
+std::optional<std::time_t> syncRunSeconds(const db::query::sync::Event::Run& run) {
+    if (!run.ended_at || (run.status == "cancelled" && run.stall_reason == db::query::sync::Event::kServerStopped)) return std::nullopt;
+    return std::max<std::time_t>(0, *run.ended_at - run.started_at);
 }
 
 }
@@ -54,14 +63,14 @@ nlohmann::json syncRunJson(const db::query::sync::Event::Run& run) {
     return {{"id", run.id},
             {"run_uuid", run.run_uuid},
             {"remote_id", orNull(run.remote_id)},
+            {"remote_name", orNull(run.remote_name)},
             {"status", run.status},
             {"trigger", run.trigger},
             {"retry_attempt", run.retry_attempt},
             {"started_at", run.started_at},
             {"ended_at", orNull(run.ended_at)},
             {"heartbeat_at", orNull(run.heartbeat_at)},
-            {"duration_seconds", run.ended_at ? nlohmann::json(*run.ended_at > run.started_at ? *run.ended_at - run.started_at : 0)
-                                              : nlohmann::json(nullptr)},
+            {"duration_seconds", orNull(syncRunSeconds(run))},
             {"num_ops_total", run.num_ops_total},
             {"num_failed_ops", run.num_failed_ops},
             {"num_conflicts", run.num_conflicts},

@@ -51,6 +51,10 @@ namespace vh::protocols::shell {
 
     CommandResult invalid(const std::vector<std::string> &args, std::string msg);
 
+    // `sub` is no subcommand of the group this line names, or no command at all (sub == call.name). The answer says so in a line with the
+    // nearest ones and where the help is; the help itself would bury it. `note` is one more sentence.
+    CommandResult unknownSubcommand(const CommandCall& call, std::string_view sub, const std::string& note = {});
+
     CommandResult ok(std::string out);
 
     // "yes"/"no" for CLI status output.

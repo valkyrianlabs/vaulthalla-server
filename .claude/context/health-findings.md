@@ -22,6 +22,12 @@ vaulthalla/desktop#75; server issues #482, #483).
 - **Events** (`ops::health::events`, ws `health.events.list`, `vh health events`): `server_start` (one row per process start,
   written by the notifier's loop), findings' transitions, failed `sync_event`s, and audit events of the actions listed in
   `ops::audit::configChanges`. A new setting with its own audit action belongs into that list.
+  Changes of sharing, discovery, pricing, device_server and s3_gateway are worded by `ops::config::changesInWords` (action `ops.config`);
+  never log a section as JSON.
+- **Vaults by name:** each `add*Finding` of the storage card takes `VaultNames` (`db::query::vault::Vault::names`) for its message and
+  subjects; without a name the number stands. `HealthWording.*`.
+- **Late is what a cleanup left behind** (`retention_stats.*`): "past retention" counts from two days (or two sweeps) after the time, as
+  the audit trail is cleaned once a day; the preview cache is over its limit only if what was there before then doesn't fit.
 - **Explanations** (design §2d): `FindingClass::explanation` and `shell` remedies (read-only lines; `<vault>` is filled in when
   the finding is about one vault). `HealthCatalog.EveryClassSaysWhatItMeansAndWhatToTry` fails without one and for a `vh` line
   that is no command. Capability `health.evidence`.
@@ -29,7 +35,8 @@ vaulthalla/desktop#75; server issues #482, #483).
   `requireVault` like `stats.vault.sync`, keyset paging by id); `RecentOperationError::id` and `health::Subject::recordId` (in the digest, so
   a new failure is pushed; from `OperationStats::recentFailures`, the newest eight of what the finding counts); `run_id` on a `sync_failed`
   event; trend `operations_failed` (`SnapshotService::addFailedOperations`: each sample counts from the end of the
-  last stored one, stored as `delta_value` only, which the rollups add up and the trend reads when there is no value); `min`/`avg`/`max` on
+  last stored one, one row for each five minutes it reaches into, stored as `delta_value` only, which the rollups add up and the trend
+  reads when there is no value; a delta belongs to the rollup that holds its window's last second); `min`/`avg`/`max` on
   trend points from `stats_metric_rollup`. Tests: `HealthDrilldownDb.*`.
 - **Sync runs** (`sync_event`): one still open when the server starts is closed as `cancelled` with `Event::kServerStopped` as its
   stall_reason (`Event::closeInterrupted`, from `main`'s `initDeps`, never on a service restart); a cancelled run is no error and no

@@ -55,6 +55,7 @@ public:
         std::optional<std::time_t> ended_at{}, heartbeat_at{};
         std::uint64_t num_ops_total{}, num_failed_ops{}, num_conflicts{}, bytes_up{}, bytes_down{};
         std::optional<std::string> error_code{}, error_message{}, stall_reason{};
+        std::optional<std::string> remote_name{};        // as `vh vault remote list` has it
     };
     struct RunsWanted {
         std::optional<std::uint64_t> since{}, until{};   // since <= its start < until (epoch seconds)

@@ -175,6 +175,7 @@ struct CloudStorageHealth {
     std::string severity;
     std::optional<unsigned int> vault_id;
     std::string detail;
+    std::string vault_name{};   // "" without a vault, or when its name isn't known
 };
 
 // Whether legacy-format content remains on this host (#373/#376): encrypting S3 vaults still on path_v0, cut-over

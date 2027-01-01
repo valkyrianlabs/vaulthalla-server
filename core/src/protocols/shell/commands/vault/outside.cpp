@@ -218,5 +218,5 @@ vh::protocols::shell::CommandResult vh::protocols::shell::commands::vault::handl
     if (is("mine")) return cli::decide(subcall, vh::ops::outside::Decision::Mine, "mine");
     if (is("theirs")) return cli::decide(subcall, vh::ops::outside::Decision::Theirs, "theirs");
     if (is("hold")) return cli::hold(subcall);
-    return invalid(call.constructFullArgs(), "vault sync outside: unknown subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }

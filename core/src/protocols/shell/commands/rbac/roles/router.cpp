@@ -21,7 +21,7 @@ namespace vh::protocols::shell::commands::rbac::roles {
         if (isRoleMatch("admin", sub)) return admin::handle_admin_roles(subcall);
         if (isRoleMatch("vault", sub)) return vault::handle_vault_roles(subcall);
 
-        return invalid(call.constructFullArgs(), "Unknown roles subcommand: '" + std::string(sub) + "'");
+        return unknownSubcommand(call, sub);
     }
 
     void registerCommands(const std::shared_ptr<Router>& r) {

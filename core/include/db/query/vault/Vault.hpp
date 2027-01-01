@@ -4,6 +4,8 @@
 #include "sync/Fwd.hpp"
 #include "vault/Fwd.hpp"
 
+#include <cstdint>
+#include <map>
 #include <memory>
 #include <vector>
 #include <functional>
@@ -34,6 +36,8 @@ public:
     static std::vector<VaultPtr> listVaults(const std::optional<VaultT>& type = std::nullopt, model::ListQueryParams&& params = {});
     // Every vault not deleted, by id, unpaginated: what needs all of them (the storage engines, accessible vaults).
     static std::vector<VaultPtr> listLiveVaults();
+    // The name of every vault by id, those deleted and not yet purged too: for findings, which know vaults by id.
+    [[nodiscard]] static std::map<std::uint32_t, std::string> names();
     static std::vector<VaultPtr> listUserVaults(unsigned int userId, const std::optional<VaultT>& type = std::nullopt, model::ListQueryParams&& params = {});
 
     // `also` runs in the same transaction.

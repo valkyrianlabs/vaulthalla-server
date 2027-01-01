@@ -83,6 +83,13 @@ nlohmann::json timelineValue(const std::optional<T>& value) {
     return value ? nlohmann::json(*value) : nlohmann::json(nullptr);
 }
 
+// Older servers told a changed section as its whole JSON ("device_server -> {...}"). Such events stay in the trail for as long as it is
+// kept: which section it was is all they say about the change.
+std::string timelineChange(const std::string& message) {
+    const auto json = message.find(" -> {");
+    return message.starts_with("[ops::config] ") && json != std::string::npos ? message.substr(0, json) + " was changed" : message;
+}
+
 TimelineEvent timelineFinding(const vh::health::history::Event& e) {
     const auto* cls = vh::health::findClass(e.cls);
     const auto title = cls ? cls->title : e.cls;
@@ -156,7 +163,7 @@ nlohmann::json events(const Actor& actor, const EventsRequest& request) {
     auto omitted = nlohmann::json::array();
     if (audit::canView(actor)) {
         for (const auto& r : audit::configChanges(actor, since * 1'000'000, until * 1'000'000, wanted))
-            found.push_back({.kind = "config_changed", .at = r.occurred_us / 1'000'000, .message = r.message,
+            found.push_back({.kind = "config_changed", .at = r.occurred_us / 1'000'000, .message = timelineChange(r.message),
                              .vaultId = r.vault_id ? std::optional<std::uint64_t>(*r.vault_id) : std::nullopt, .action = r.action,
                              .actor = r.actor.empty() ? std::nullopt : std::optional(r.actor)});
     } else {

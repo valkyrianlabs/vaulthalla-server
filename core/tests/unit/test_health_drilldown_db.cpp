@@ -7,6 +7,7 @@
 #include "../helpers/identities.hpp"
 #include "../helpers/parity.hpp"
 #include "db/query/rbac/role/Admin.hpp"
+#include "db/query/sync/Event.hpp"
 #include "db/query/stats/MetricSamples.hpp"
 #include "db/query/stats/OperationStats.hpp"
 #include "db/query/stats/Snapshot.hpp"
@@ -209,6 +210,21 @@ TEST_F(HealthDrilldownDb, TheCommandLineReadsTheSame) {
     ASSERT_EQ(ok, 0) << out;
     EXPECT_EQ(ids(json::parse(out)), (std::vector<std::uint64_t>{last, old}));
     EXPECT_NE(test::parity::cli(*router, line, stranger).first, 0);
+
+    // Killed right after its start: nobody saw it end, so it has no length. And a bucket is told by its name.
+    exec("TRUNCATE sync_event CASCADE");
+    exec("WITH k AS (INSERT INTO api_keys (user_id, name, provider, region, endpoint, access_key, encrypted_secret_access_key, iv) "
+         "VALUES (" + std::to_string(superUser->id) + ", 'hd', 'AWS', 'us-east-1', '', 'hd', '\\x00', '\\x00') RETURNING id) "
+         "INSERT INTO vault_remote (vault_id, api_key_id, bucket, name) SELECT " + std::to_string(vaultId) +
+         ", id, 'hd-bucket', 'nearby' FROM k");
+    run(vaultId, 200, 0, "cancelled", ", stall_reason, remote_id",
+        ", '" + std::string(db::query::sync::Event::kServerStopped) + "', (SELECT id FROM vault_remote WHERE name = 'nearby')");
+    const auto cut = test::parity::cli(*router, line, owner).second;
+    EXPECT_EQ(cut.find("0s"), std::string::npos) << cut;
+    EXPECT_NE(cut.find("nearby"), std::string::npos) << cut;
+    EXPECT_TRUE(page({}).at("runs").at(0).at("duration_seconds").is_null());
+    exec("TRUNCATE sync_event CASCADE");
+    exec("DELETE FROM vault_remote WHERE name = 'nearby'");
     EXPECT_NE(test::parity::cli(*router, line + " --since yesterday", owner).first, 0);
 }
 
@@ -301,9 +317,36 @@ TEST_F(HealthDrilldownDb, FailedOperationsAreCountedOnce) {
     EXPECT_FALSE(MetricSamples::lastWindowEnd("operations_failed", vaultId));
     record(vaultId, t + 250, 300);
     const auto one = points("operations_failed", vaultId);
-    ASSERT_EQ(one.size(), 1u);
-    EXPECT_DOUBLE_EQ(one.front().value, 3.0);
+    ASSERT_EQ(one.size(), 2u) << "its five minutes began before the failures' five";
+    EXPECT_DOUBLE_EQ(one.front().value, 0.0);
+    EXPECT_DOUBLE_EQ(one.back().value, 3.0);
     EXPECT_TRUE(points("operations_failed", otherVault).empty());
+}
+
+// The sample that counts a failure may come minutes later, a vault's an hour: the failure stands where it happened all the same.
+TEST_F(HealthDrilldownDb, AFailureStandsInTheFiveMinutesItHappenedIn) {
+    const auto noon = static_cast<std::uint64_t>(std::time(nullptr)) / 3600 * 3600 - 7200;
+    record(std::nullopt, noon - 40);
+    operation(vaultId, noon - 19);
+    record(std::nullopt, noon + 20);
+    operation(vaultId, noon + 299);
+    record(std::nullopt, noon + 300);   // ends with the five minutes
+    const auto bars = [&](const std::optional<std::uint32_t> vault) {
+        std::vector<double> out;
+        for (const auto& p : points("operations_failed", vault)) out.push_back(p.value);
+        return out;
+    };
+    EXPECT_EQ(bars(std::nullopt), (std::vector<double>{1, 1}));
+
+    record(vaultId, noon - 3600);
+    record(vaultId, noon + 300, 3600);
+    auto hourly = bars(vaultId);
+    ASSERT_GE(hourly.size(), 14u) << "an hour and five minutes, in fives";
+    hourly.erase(hourly.begin(), hourly.end() - 3);
+    EXPECT_EQ(hourly, (std::vector<double>{0, 1, 1}));
+    double inAll = 0;
+    for (const auto& p : points("operations_failed", vaultId, 720)) inAll += p.value;
+    EXPECT_DOUBLE_EQ(inAll, 2.0) << "the hourly rollups have them too";
 }
 
 TEST_F(HealthDrilldownDb, AfterALongPauseOldFailuresAreNotToldAsNew) {
@@ -313,9 +356,11 @@ TEST_F(HealthDrilldownDb, AfterALongPauseOldFailuresAreNotToldAsNew) {
     operation(vaultId, hour - 1800);
     record(std::nullopt, hour);
     const auto all = points("operations_failed");
-    ASSERT_EQ(all.size(), 2u);
+    ASSERT_GE(all.size(), 2u);
     EXPECT_DOUBLE_EQ(all.front().value, 0.0) << "no failures is a zero, not a gap";
-    EXPECT_DOUBLE_EQ(all.back().value, 1.0);
+    double counted = 0;
+    for (const auto& p : all) counted += p.value;
+    EXPECT_DOUBLE_EQ(counted, 1.0);
 }
 
 TEST_F(HealthDrilldownDb, ATrendPointHasItsLowestAverageAndHighest) {
