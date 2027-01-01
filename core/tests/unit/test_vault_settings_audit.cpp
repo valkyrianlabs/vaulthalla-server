@@ -40,9 +40,11 @@ protected:
     // The events of a vault's settings, oldest first.
     static std::vector<audit::Record> eventsOf(const uint32_t vault, const UserPtr& reader = superUser) {
         EXPECT_TRUE(audit::Trail::instance()->flushNow());
+        static const std::set<std::string> kActions{"vault.settings.change", "vault.identity.set", "vault.recovery.set", "trash.keep.set",
+                                                    "vault.remote.set"};
         std::vector<audit::Record> out;
         for (const auto& e : ops::audit::list(reader, {}, 1000).events)
-            if (e.vault_id == vault && std::ranges::contains(settings::actions(), e.action)) out.push_back(e);
+            if (e.vault_id == vault && kActions.contains(e.action)) out.push_back(e);
         std::ranges::reverse(out);
         return out;
     }
@@ -70,8 +72,9 @@ protected:
         EXPECT_EQ(e.actor, superUser->name());
         EXPECT_NE(e.message.find(who(f) + text), std::string::npos) << e.message;
         EXPECT_EQ(json::parse(e.details).at("changed"), names);
+        const auto untagged = e.message.substr(e.message.find("] ") + 2);   // Health leaves the log's tag out
         std::size_t shown = 0;
-        for (const auto& t : timelineOf(f.vault)) shown += t.at("message") == e.message ? 1 : 0;
+        for (const auto& t : timelineOf(f.vault)) shown += t.at("message") == untagged ? 1 : 0;
         EXPECT_EQ(shown, 1u);
         try {
             change();
@@ -103,7 +106,7 @@ protected:
         return out;
     }
 
-    // Reads the audit trail and Health, and may see no vault of others.
+    // Reads the audit trail and Health, and may see no vault.
     static UserPtr auditorWithoutVaults() {
         auto role = rbac::role::Admin::Auditor(9311);
         role.vaults = rbac::permission::admin::Vaults::None();
@@ -411,30 +414,17 @@ TEST_F(VaultSettingsAudit, ARefusedChangeIsToldWithoutAnyValue) {
 
 // ---- who sees them --------------------------------------------------------------------------------------------------
 
-TEST_F(VaultSettingsAudit, WhoMayNotSeeTheVaultDoesNotSeeItsEvents) {
+// The trail is whole for whoever may read it (admin.audits.view), as for every other event of a vault.
+TEST_F(VaultSettingsAudit, AnAuditorWithoutAViewOfTheVaultSeesItsEvents) {
     const auto f = fixture();
-    patch(f, {{"description", "for its own people"}});
+    patch(f, {{"description", "for the auditor too"}});
     (void)ops::trash::setKeep(superUser, f.vault, 91 * 86400, true);
-    ASSERT_EQ(eventsOf(f.vault).size(), 2u);
-    ASSERT_EQ(timelineOf(f.vault).size(), 2u);
 
-    const auto stranger = auditorWithoutVaults();
-    ASSERT_TRUE(ops::audit::canView(stranger));
-    ASSERT_THROW((void)ops::vaults::get(stranger, f.vault), ops::Denied);
-    EXPECT_TRUE(eventsOf(f.vault, stranger).empty());
-    EXPECT_TRUE(timelineOf(f.vault, stranger).empty());
-    EXPECT_FALSE(ops::audit::list(stranger, {}, 10).events.empty()) << "the rest of the trail is there";
-
-    // As many as asked for, however many were left out.
-    for (int i = 0; i < 5; ++i) patch(f, {{"description", "again " + std::to_string(i)}});
-    ASSERT_TRUE(audit::Trail::instance()->flushNow());
-    EXPECT_EQ(ops::audit::list(stranger, {}, 3).events.size(), 3u);
-
-    const auto auditor = test::identities::detachedUser(9313, "sees_vaults",
-                                                        std::make_shared<rbac::role::Admin>(rbac::role::Admin::Auditor(9313)));
-    ASSERT_NO_THROW((void)ops::vaults::get(auditor, f.vault));
-    EXPECT_EQ(eventsOf(f.vault, auditor).size(), 7u);
-    EXPECT_EQ(timelineOf(f.vault, auditor).size(), 7u);
+    const auto auditor = auditorWithoutVaults();
+    ASSERT_TRUE(ops::audit::canView(auditor));
+    ASSERT_THROW((void)ops::vaults::get(auditor, f.vault), ops::Denied);
+    EXPECT_EQ(eventsOf(f.vault, auditor).size(), 2u);
+    EXPECT_EQ(timelineOf(f.vault, auditor).size(), 2u);
 }
 
 // ---- `vh secrets set` ------------------------------------------------------------------------------------------------

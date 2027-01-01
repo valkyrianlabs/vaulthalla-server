@@ -180,12 +180,6 @@ void tellChange(const Actor& actor, const uint32_t vaultId, const Row& was, cons
 
 }
 
-const std::vector<std::string>& actions() {
-    static const std::vector<std::string> kActions{std::string(kChange), "vault.identity.set", "vault.recovery.set", "trash.keep.set",
-                                                   "vault.remote.set", "vault.local_limit.set"};
-    return kActions;
-}
-
 std::span<const Field> fields() { return kFields; }
 
 std::span<const std::string_view> noSettings() { return kNoSettings; }

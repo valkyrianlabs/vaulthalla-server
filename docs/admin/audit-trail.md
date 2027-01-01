@@ -89,8 +89,6 @@ A save of a vault's settings is one event that names the vault and each setting 
 
 - An API key is named by its number. Its credentials never appear.
 - `channel` and `effect` say the same as above, and so do refused changes.
-- These events are shown only to accounts that may see the vault, in the trail and under **Health**. An export has every event, as the hash
-  chain can't be verified with gaps.
 - Events from before this had `vault.local_limit.set` for the local limit.
 
 ## How It Is Protected

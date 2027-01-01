@@ -16,16 +16,13 @@
 // A changed setting of a vault in the audit trail, as ops::config has it for the server's: who, which vault, each setting that differs
 // from what to what, over which channel. Whatever changes one writes it inside record(), which compares the vault's tables
 // (db::query::vault::Settings) before and after, so what is told is what was saved. A save that changes nothing leaves no event; a
-// refused one (refusals()) names the settings and no value. The events carry the vault's id: ops::audit shows them only to whoever may
-// see that vault.
+// refused one (refusals()) names the settings and no value. The events carry the vault's id; whoever may read the trail sees them.
 //
 // A new column of those tables is a setting, and gets a name and a kind in fields(), or none, and goes into kNoSettings
 // (VaultSettings.cpp). Until then it is told without its values, and VaultSettingsAudit.* fails.
 namespace vh::ops::vault_settings {
 
 inline constexpr std::string_view kChange = "vault.settings.change";
-// The actions of all events about a vault's settings (the local limit once had its own).
-[[nodiscard]] const std::vector<std::string>& actions();
 
 enum class Kind {
     Word,       // as it is stored

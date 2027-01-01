@@ -23,7 +23,7 @@ vaulthalla/desktop#75; server issues #482, #483).
   written by the notifier's loop), findings' transitions, failed `sync_event`s, and audit events of the actions listed in
   `ops::audit::configChanges`. A new setting with its own audit action belongs into that list.
   Every change of a setting is recorded in `ops::config`'s one commit and worded by `changesInWords` (architecture.md, "Saving settings");
-  never log a section as JSON. A vault's settings: `ops::vault_settings` (same place), shown only to whoever may see the vault.
+  never log a section as JSON. A vault's settings: `ops::vault_settings` (same place).
 - **Vaults by name:** each `add*Finding` of the storage card takes `VaultNames` (`db::query::vault::Vault::names`) for its message and
   subjects; without a name the number stands. `HealthWording.*`.
 - **Late is what a cleanup left behind** (`retention_stats.*`): "past retention" counts from two days (or two sweeps) after the time, as

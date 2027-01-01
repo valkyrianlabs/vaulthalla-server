@@ -2591,8 +2591,7 @@ same defaults); gateway remote-cache buckets stay explicit `cache` + `keep_local
   event a save, with `vault_id`. Actions: `vault.settings.change`, `trash.keep.set`, `vault.recovery.set`, `vault.identity.set`,
   `vault.remote.set`. `refusals` wraps the whole operation. **A new column of those tables goes into `kFields` (name, kind) or
   `kNoSettings`**; until then it is told without its value and `VaultSettingsAudit.*` fails. Shared with `ops::config`: `ops/Told.hpp`.
-  `ops::audit::list` and `configChanges` leave these events out for whoever may not see the vault (in SQL, so pages stay full); export and
-  verify have the whole chain.
+  The trail isn't filtered by vault: `admin.audits.view` shows every event. What is sensitive stays out of the event instead.
 - `vh secrets set` is recorded as `secrets.set` (`ops::master_secrets::setJwtSecret`, `recordSecretRefused`), by name only.
 - `mount`, `secrets` and `cloud` are never written. The settings JSON lacks them, `lockbox` and several `vaults.*`
   groups, so `ops::config` applies it **onto** the current configuration (never `Config(json)`, which resets them).

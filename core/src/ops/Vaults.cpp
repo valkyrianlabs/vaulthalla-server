@@ -297,16 +297,14 @@ void pushSyncToEngine(const unsigned int vaultId, const PolicyPtr& policy) {
 }
 
 // A deleted vault has no engine: RBAC takes the owner the deletion recorded (#162).
-bool canOnDeleted(const Actor& actor, const VaultPerm permission, const vault::model::Deletion& d) {
+bool canRemoveDeleted(const Actor& actor, const vault::model::Deletion& d) {
     auto v = std::make_shared<vault::model::Vault>();
     v->id = d.vault_id;
     v->name = d.vault_name;
     v->owner_id = d.owner_id.value_or(0);
     v->type = d.vault_type;
-    return rbac::resolver::Admin::has<VaultPerm>({.user = actor, .permission = permission, .vault = v});
+    return rbac::resolver::Admin::has<VaultPerm>({.user = actor, .permission = VaultPerm::Remove, .vault = v});
 }
-
-bool canRemoveDeleted(const Actor& actor, const vault::model::Deletion& d) { return canOnDeleted(actor, VaultPerm::Remove, d); }
 
 std::string when(const std::time_t t) { return db::encoding::timestampToString(t); }
 
@@ -1033,16 +1031,6 @@ Details get(const Actor& actor, const unsigned int vaultId) {
                                                                         db::query::sync::ManifestApply::status(s3->refOf(s3->firstRemote())))
                                       : db::query::sync::ManifestApply::status(s3->refOf(s3->firstRemote()));
     if (const auto owner = vh::identities::manager().user(out.vault->owner_id)) out.owner_name = owner->name();
-    return out;
-}
-
-std::vector<unsigned int> seenBy(const Actor& actor) {
-    requireActor(actor);
-    std::vector<unsigned int> out;
-    for (const auto& v : db::query::vault::Vault::listLiveVaults())
-        if (v && canOnVault(actor, VaultPerm::View, v->id)) out.push_back(v->id);
-    for (const auto& d : db::query::vault::Deletion::list())
-        if (d && canOnDeleted(actor, VaultPerm::View, *d)) out.push_back(d->vault_id);
     return out;
 }
 

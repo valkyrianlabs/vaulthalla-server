@@ -29,9 +29,6 @@ struct Filter {
     std::vector<std::string> origin_prefixes{};
     std::optional<std::string> details_key{};
     std::optional<std::string> details_value{};
-    // Events of these actions that belong to a vault are left out unless it is one of seen_vaults. Empty: no filter.
-    std::vector<std::string> vault_bound_actions{};
-    std::vector<uint32_t> seen_vaults{};
 };
 
 class Trail {
@@ -50,10 +47,9 @@ public:
     [[nodiscard]] static std::vector<vh::audit::Record> range(uint64_t afterSeq, std::size_t limit);
     // Newest first (the viewer).
     [[nodiscard]] static std::vector<vh::audit::Record> list(const Filter& filter, std::size_t limit);
-    // Successful events of these actions ("trash.server.set"; ending in a dot: all below it, "peer.policy."), newest first. Of
-    // `seen` only its vaults count.
+    // Successful events of these actions ("trash.server.set"; ending in a dot: all below it, "peer.policy."), newest first.
     [[nodiscard]] static std::vector<vh::audit::Record> ofActions(const std::vector<std::string>& actions, uint64_t sinceUs,
-                                                                  uint64_t untilUs, std::size_t limit, const Filter& seen = {});
+                                                                  uint64_t untilUs, std::size_t limit);
     [[nodiscard]] static uint64_t count();
 
     // Retention: vh_audit_purge_before(cutoff); returns the number of events removed.
