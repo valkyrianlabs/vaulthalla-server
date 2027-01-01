@@ -4,11 +4,7 @@
 // missing, a second metric on a chart of its own under the same crosshair, and its pin. A chunk of its own, loaded when it opens.
 
 import React, { useMemo, useState } from 'react'
-import Link from 'next/link'
-import { useQuery } from '@tanstack/react-query'
-import { api } from '@/lib/session'
 import { cn } from '@/util/cn'
-import { useHelloCapability } from '@/lib/hello'
 import { formatDateTime } from '@/lib/format'
 import { Button } from '@/components/ui/Button'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
@@ -16,7 +12,7 @@ import { Field, Select } from '@/components/ui/Field'
 import { IconButton } from '@/components/ui/IconButton'
 import { Skeleton } from '@/components/ui/State'
 import { Segmented } from '@/components/ui/Tabs'
-import { ChevronRightIcon, CircleInfoIcon, PinIcon, XmarkIcon } from '@/components/ui/icons'
+import { CircleInfoIcon, PinIcon, XmarkIcon } from '@/components/ui/icons'
 import { TimeSeriesChart, type Geometry } from '@/features/health/charts'
 import { formatExact, formatUnit } from '@/features/health/units'
 import { whyOf } from '@/features/health/findings/evidence'
@@ -29,30 +25,14 @@ import { useHealth } from '@/features/health/state'
 import { useVaultLinks } from '@/features/health/vaultLinks'
 import { RANGES, type Explored } from '@/features/health/trends/address'
 import { reachOf } from '@/features/health/trends/band'
-import { Band, MomentMark, Moments, OpenSpans } from '@/features/health/trends/marks'
-import { grouped, historyOf, runHref, type History, type Known, type Moment } from '@/features/health/trends/moments'
+import { Happened, useEvents, type Opens } from '@/features/health/trends/Happened'
+import { Band, Moments, OpenSpans } from '@/features/health/trends/marks'
+import { historyOf, type History, type Known } from '@/features/health/trends/moments'
 import { groupOf, groupTrends } from '@/features/health/trends/find'
 import { readingOf, type DayTrends, type Trend } from '@/features/health/trends/series'
 import { coverageOf, summaryOf } from '@/features/health/trends/time'
 
-const EVENTS = 'health.events.list'
 const NO_CARDS = new Map<string, string>()
-
-// What happened in the window (capability health.evidence). The server writes each call into the audit trail, so it is asked once
-// per range and never again on its own. Read loosely: a console built before the contract had it can ask as well.
-const useEvents = (hours: number, until: number | undefined) => {
-  const capable = useHelloCapability('health.evidence')
-  return useQuery({
-    queryKey: [EVENTS, hours],
-    // No signal: an answer nobody waits for any more is still the one the next look uses.
-    queryFn: () => (api.send as unknown as (command: string, payload: unknown) => Promise<unknown>)(EVENTS, { since: until! - hours * 3600, until: until! + 1, limit: 500 }),
-    enabled: capable && until !== undefined,
-    staleTime: 5 * 60_000,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    retry: false,
-  })
-}
 
 const Pick = ({ id, label, value, none, trends, first, onChange }: { id: string; label: string; value: string; none?: string; trends: DayTrends; first?: Trend; onChange: (key: string) => void }) => {
   const groups = groupTrends(trends.series.values())
@@ -76,7 +56,6 @@ const Pick = ({ id, label, value, none, trends, first, onChange }: { id: string;
   )
 }
 
-type Opens = (run: NonNullable<Moment['run']>) => boolean
 const NONE_OPEN: Opens = () => false
 
 // One metric over the window with what is drawn around it: the range behind a line, or a bar for each count.
@@ -141,50 +120,6 @@ const Numbers = ({ trend }: { trend: Trend }) => {
   )
 }
 
-const WHAT: Record<Moment['kind'], string> = { opened: 'opened', changed: 'changed', cleared: 'cleared', started: '', sync_failed: '', configured: '' }
-
-const Happened = ({ moments, hidesChanges, open, opens, onAt }: { moments: Moment[]; hidesChanges: boolean; open: Set<string>; opens: Opens; onAt: (at: number | null) => void }) => (
-  <section>
-    <h3 className="mb-1 text-sm font-medium text-fg">What happened</h3>
-    {moments.length ? <ul className="max-h-44 overflow-y-auto scrollbar-thin" data-testid="explorer-moments">
-      {grouped(moments).reverse().map((m, i) => {
-        const href = m.run ? (opens(m.run) ? runHref(m.run) : null) : m.finding && open.has(m.finding) ? `/health?finding=${encodeURIComponent(m.finding)}` : null
-        const body = (
-          <>
-            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden className="shrink-0">
-              <MomentMark moment={m} x={7} y={m.kind === 'started' ? 11 : 7} />
-            </svg>
-            <span className="min-w-0 flex-1 break-words text-fg-muted">
-              {m.finding ? (
-                <>
-                  <span className="text-fg">{m.title}</span> {WHAT[m.kind]}
-                </>
-              ) : (
-                m.title
-              )}
-            </span>
-            <span className="shrink-0 text-xs text-fg-subtle tabular">{momentText(m.at)}</span>
-          </>
-        )
-        const row = 'flex min-h-9 items-center gap-2.5 rounded-control px-1 py-1 text-sm'
-        return (
-          <li key={`${m.kind}-${m.at}-${i}`} onPointerEnter={() => onAt(m.at)} onPointerLeave={() => onAt(null)}>
-            {href ? (
-              <Link href={href} className={cn(row, 'transition-colors hover:bg-surface-2')}>
-                {body}
-                <ChevronRightIcon aria-hidden className="size-3 shrink-0 text-fg-subtle" />
-              </Link>
-            ) : (
-              <div className={row}>{body}</div>
-            )}
-          </li>
-        )
-      })}
-    </ul> : null}
-    {hidesChanges ? <p className="mt-1 px-1 text-xs text-fg-subtle">This account can’t see configuration changes.</p> : null}
-  </section>
-)
-
 const gapText = (trend: Trend, span: [number, number]) => {
   const { since: late, gaps } = coverageOf(trend.points, span)
   const since = late && (trend.since ?? late)
@@ -202,7 +137,7 @@ const Body = ({ explored, trends, trend, stale, onChange }: { explored: Explored
   const [at, setAt] = useState<number | null>(null)
   const range = RANGES.find(r => r.hours === trends.hours) ?? RANGES[1]
   const span = useMemo<[number, number]>(() => [trends.until - trends.hours * 3600, trends.until], [trends.until, trends.hours])
-  const events = useEvents(trends.hours, trends.until)
+  const events = useEvents([trends.hours], trends.until - trends.hours * 3600, trends.until + 1)
   const other = explored.with ? trends.series.get(explored.with) : undefined
 
   const cards = useMemo(() => (health?.catalog ? new Map(health.catalog.map(c => [c.class, c.card_id])) : NO_CARDS), [health])
@@ -288,7 +223,12 @@ const Body = ({ explored, trends, trend, stale, onChange }: { explored: Explored
         </section>
       ) : null}
 
-      {history && (history.moments.length || history.hidesChanges) ? <Happened moments={history.moments} hidesChanges={history.hidesChanges} open={new Set(known.map(f => f.class))} opens={opens} onAt={setAt} /> : null}
+      {history && (history.moments.length || history.hidesChanges) ? (
+        <section>
+          <h3 className="mb-1 text-sm font-medium text-fg">What happened</h3>
+          <Happened moments={history.moments} hidesChanges={history.hidesChanges} open={new Set(known.map(f => f.class))} opens={opens} onAt={setAt} />
+        </section>
+      ) : null}
     </div>
   )
 }

@@ -31,6 +31,7 @@
 #include "sync/rotation/Rotation.hpp"
 #include "sync/rotation/Runtime.hpp"
 #include "storage/s3/Controller.hpp"
+#include "storage/s3/curl/Http.hpp"
 #include "trash/Purge.hpp"
 #include "trash/Room.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
@@ -97,11 +98,30 @@ void Local::operator()() {
     }
 }
 
-void Local::handleInterrupt() const { if (isInterrupted()) throw std::runtime_error("Sync task interrupted"); }
+std::optional<StopSignal::Stopped> Local::stopped() const {
+    return stop_->observe(engine && engine->vault ? remoteRef() : RemoteRef{});
+}
+
+void Local::handleInterrupt() const {
+    handleStop();
+    if (isInterrupted()) throw SyncCancelled(interruptedFor_.load());
+}
+
+void Local::handleStop() const {
+    if (const auto stop = stopped()) throw SyncCancelled(stop->reason);
+}
+
+void Local::handleLeftUndone() const {
+    if (leftUndone_) handleStop();
+}
 
 bool Local::isRunning() const { return runningFlag.load(); }
 
-void Local::interrupt() { interruptFlag.store(true); }
+void Local::interrupt(const StopReason reason) {
+    if (reason != StopReason::Replaced) stop_->request(reason);
+    else if (!isInterrupted()) interruptedFor_.store(reason);
+    interruptFlag.store(true);
+}
 
 bool Local::isInterrupted() const { return interruptFlag.load(); }
 
@@ -117,10 +137,13 @@ void Local::runStages(const std::span<const Stage> stages) const {
         // A stage that failed without throwing (handleError) ends the pass too: nothing after it runs on top of it.
         if (passEnded()) break;
         try {
+            handleInterrupt();
             fn();
             if (markBudgetExceededIfAny()) break;
-            handleInterrupt();
             if (event) event->heartbeat();
+        } catch (const SyncCancelled& e) {
+            event->cancel(e.what(), std::time(nullptr));
+            break;
         } catch (const vh::storage::s3::RequestBudgetExceeded& e) {
             event->status = Event::Status::STALLED;
             event->stall_reason = e.what();
@@ -143,6 +166,8 @@ void Local::startTask() {
     // A fresh, unsaved event until this run's own exists: a failure before then is recorded on it, never on the
     // previous run's event (which finishRun would otherwise save again with this run's error).
     event = std::make_shared<Event>();
+    stop_->beginRun();
+    leftUndone_ = false;
     if (!engine || !engine->sync) throw std::runtime_error("[FSTask] the vault's storage engine or sync policy is gone");
 
     log::Registry::sync()->debug("[FSTask] Starting sync for vault '{}'", engine->vault->id);
@@ -177,10 +202,13 @@ void Local::processSharedOps() {
         if (passEnded()) break;
 
         try {
+            handleInterrupt();
             op();
             if (markBudgetExceededIfAny()) break;
-            handleInterrupt();
             event->heartbeat();
+        } catch (const SyncCancelled& e) {
+            event->cancel(e.what(), std::time(nullptr));
+            break;
         } catch (const vh::storage::s3::RequestBudgetExceeded& e) {
             event->status = Event::Status::STALLED;
             event->stall_reason = e.what();
@@ -246,6 +274,7 @@ std::chrono::seconds Local::retryDelay(const uint8_t status, const std::chrono::
     switch (static_cast<Event::Status>(status)) {
     case Event::Status::SUCCESS:
     case Event::Status::STALLED:
+    case Event::Status::CANCELLED:
         return base;
     default:
         break;
@@ -258,12 +287,22 @@ std::chrono::seconds Local::retryDelay(const uint8_t status, const std::chrono::
     return std::min(delay, cap);
 }
 
+void Local::settleStop() const {
+    if (!event || event->status == Event::Status::STALLED || event->status == Event::Status::SUCCESS) return;
+    const auto stop = stopped();
+    if (!stop) return;
+    event->computeDashboardStats();
+    if (event->status == Event::Status::RUNNING && event->num_failed_ops == 0) return;   // it was through by then
+    event->cancel(toString(stop->reason), stop->since);
+}
+
 void Local::finishRun() noexcept {
     runningFlag = false;
     futures.clear();
     const auto id = engine && engine->vault ? engine->vault->id : 0u;
     try {
         if (!event) event = std::make_shared<Event>();
+        settleStop();
         event->stop();
         event->parseCurrentStatus();
         event->countWhatWasDone();
@@ -284,6 +323,9 @@ void Local::finishRun() noexcept {
             log::Registry::sync()->info("[FSTask] Sync completed for vault '{}' in {}s", id, event->durationSeconds());
         } else if (event->status == Event::Status::STALLED) {
             log::Registry::sync()->warn("[FSTask] Sync stalled for vault '{}': {}", id, event->stall_reason);
+        } else if (event->status == Event::Status::CANCELLED) {
+            log::Registry::sync()->info("[FSTask] Sync cancelled for vault '{}' after {} operation(s): {}", id, event->num_ops_total,
+                                        event->stall_reason);
         } else {
             log::Registry::sync()->error("[FSTask] Sync failed for vault '{}': {}", id, event->error_message);
         }
@@ -308,7 +350,7 @@ void Local::rescheduleAfterRun() {
     if (!requeueAfterRun() || isInterrupted() || !engine || !engine->sync || !engine->vault) return;
 
     const auto status = event ? event->status : Event::Status::ERROR;
-    const bool failed = status != Event::Status::SUCCESS && status != Event::Status::STALLED;
+    const bool failed = status != Event::Status::SUCCESS && status != Event::Status::STALLED && status != Event::Status::CANCELLED;
     if (status == Event::Status::SUCCESS) consecutiveFailures = 0;
     else if (failed) ++consecutiveFailures;
 
@@ -321,7 +363,7 @@ void Local::rescheduleAfterRun() {
     else
         log::Registry::sync()->info("[FSTask] Vault '{}': next sync pass in {}s{}", engine->vault->id,
                                     delay.count(),
-                                    consecutiveFailures > 1 && status != Event::Status::STALLED
+                                    consecutiveFailures > 1 && failed
                                         ? fmt::format(" ({} failed passes in a row)", consecutiveFailures)
                                         : std::string{});
 }
@@ -367,6 +409,13 @@ void Local::processFutures() {
         event->stall_reason = waitsFor;
     }
     if (failed == 0) return;
+
+    // Somebody stopped the pass: what it left isn't done, which is no failure (settleStop).
+    if (stopped()) {
+        leftUndone_ = true;
+        log::Registry::sync()->info("[FSTask] Vault '{}': {} operation(s) left, as the pass was stopped", vaultId(), failed);
+        return;
+    }
 
     // The request budget ran out: the operations it refused are simply not done (they are planned again next
     // pass). The phase barrier stops the pass as STALLED with the budget's reason (Executor::run); one line here,
@@ -425,9 +474,30 @@ bool Local::consumePendingRunNow(uint8_t& pendingTrigger) {
     return true;
 }
 
+namespace {
+
+// An operation of a pass: dropped when the pass must end before its turn comes, and its requests broken off when that happens while
+// it runs (the multipart driver still takes back the parts it sent).
+struct StoppableTask final : Task {
+    std::shared_ptr<Task> task;
+    std::shared_ptr<vh::sync::StopSignal> stop;
+    RemoteRef remote;
+
+    StoppableTask(std::shared_ptr<Task> t, std::shared_ptr<vh::sync::StopSignal> s, const RemoteRef r)
+        : task(std::move(t)), stop(std::move(s)), remote(r) {}
+
+    void operator()() override {
+        if (stop->observe(remote)) return;
+        const vh::storage::s3::curl::http::ScopedCancellation cancellation(stop->requested());
+        (*task)();
+    }
+};
+
+}
+
 void Local::push(const std::shared_ptr<Task>& task) {
     futures.push_back(task->getFuture().value());
-    concurrency::ThreadPoolManager::instance().syncPool()->submit(task);
+    ThreadPoolManager::instance().syncPool()->submit(std::make_shared<StoppableTask>(task, stop_, engine && engine->vault ? remoteRef() : RemoteRef{}));
 }
 
 std::shared_ptr<ScopedOp> Local::op(const Throughput::Metric& metric) const {

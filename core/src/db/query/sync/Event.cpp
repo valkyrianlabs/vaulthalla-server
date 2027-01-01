@@ -247,10 +247,42 @@ Event::BucketChanges Event::bucketChanges(const ::vh::vault::model::RemoteRef re
 
 void Event::heartbeat(const EventPtr& event) {
     requireRecordedEvent(event);
+    const auto done = event->soFar();
     Transactions::exec("SyncQueries::heartbeat", [&](pqxx::work& txn) {
-        const pqxx::params p { event->vault_id, event->run_uuid, timestampToString(event->heartbeat_at) };
+        const pqxx::params p { event->vault_id, event->run_uuid, timestampToString(event->heartbeat_at),
+                               done.ops, done.failed, done.bytes_up, done.bytes_down, event->files_planned, event->bytes_planned };
         if (const auto res = txn.exec(pqxx::prepped{"sync_event.touch_heartbeat"}, p);
             res.empty()) throw std::runtime_error("Failed to heartbeat sync event");
+        for (const auto& m : done.metrics)
+            txn.exec(pqxx::prepped{"sync_throughput.upsert"},
+                     pqxx::params{event->vault_id, event->run_uuid, m.name, m.ops, m.failed, m.bytes, m.duration_ms});
+    });
+}
+
+std::vector<Event::CutShort> Event::cutShort() {
+    return Transactions::exec("SyncEvent::cutShort", [&](pqxx::work& txn) {
+        std::vector<CutShort> out;
+        // Of each bucket in use its newest run, where that one was cancelled. What it moved is in its throughput rows, by kind.
+        for (const auto& row : txn.exec(
+                 "SELECT l.vault_id, l.remote_id, l.run_uuid, l.trigger, EXTRACT(EPOCH FROM l.timestamp_begin)::bigint, "
+                 "       COALESCE(EXTRACT(EPOCH FROM l.timestamp_end), EXTRACT(EPOCH FROM l.timestamp_begin))::bigint, "
+                 "       COALESCE(l.stall_reason, ''), l.files_planned, l.bytes_planned, LEAST(t.files, l.files_planned), "
+                 "       LEAST(t.bytes, l.bytes_planned) "
+                 "FROM vault_remote r "
+                 "CROSS JOIN LATERAL (SELECT * FROM sync_event e WHERE e.vault_id = r.vault_id AND e.remote_id = r.id "
+                 "                    ORDER BY e.timestamp_begin DESC, e.id DESC LIMIT 1) l "
+                 "CROSS JOIN LATERAL (SELECT COALESCE(SUM(s.num_ops - s.failed_ops), 0)::bigint AS files, "
+                 "                           COALESCE(SUM(s.size_bytes), 0)::bigint AS bytes FROM sync_throughput s "
+                 "                    WHERE s.vault_id = l.vault_id AND s.run_uuid = l.run_uuid "
+                 "                      AND s.metric_type IN ('upload', 'download', 'index')) t "
+                 "WHERE l.status = 'cancelled' AND l.files_planned > 0 ORDER BY l.vault_id, l.remote_id"))
+            out.push_back({.remote = {.vault_id = row[0].as<uint32_t>(), .id = row[1].as<uint32_t>()},
+                           .run_uuid = row[2].as<std::string>(), .trigger = row[3].as<std::string>(),
+                           .started_at = row[4].as<std::time_t>(), .ended_at = row[5].as<std::time_t>(),
+                           .reason = row[6].as<std::string>(), .files_planned = row[7].as<std::uint64_t>(),
+                           .bytes_planned = row[8].as<std::uint64_t>(), .files = row[9].as<std::uint64_t>(),
+                           .bytes = row[10].as<std::uint64_t>()});
+        return out;
     });
 }
 
@@ -263,24 +295,33 @@ std::size_t Event::closeInterrupted() {
     });
 }
 
-std::vector<Event::Failing> Event::vaultsFailing() {
+std::vector<Event::Failing> Event::vaultsFailing(const std::optional<unsigned int> vaultId) {
     return Transactions::exec("SyncEvent::vaultsFailing", [&](pqxx::work& txn) {
         std::vector<Failing> out;
-        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.vaults_failing"}, pqxx::params{kFailingRuns}))
+        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.vaults_failing"}, pqxx::params{kFailingRuns, vaultId}))
             out.push_back({.vault_id = row[0].as<unsigned int>(), .error = row[1].as<std::optional<std::string>>(),
                            .last_at = row[2].as<std::optional<std::time_t>>(), .vault_name = row[3].as<std::string>(),
-                           .runs = row[4].as<unsigned int>()});
+                           .runs = row[4].as<unsigned int>(), .since = row[5].as<std::optional<std::time_t>>()});
         return out;
     });
 }
 
-std::vector<Event::Stalling> Event::bucketsStalling() {
+std::vector<Event::Stalling> Event::bucketsStalling(const std::optional<unsigned int> vaultId) {
     return Transactions::exec("SyncEvent::bucketsStalling", [&](pqxx::work& txn) {
         std::vector<Stalling> out;
-        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.buckets_stalling"}, pqxx::params{kFailingRuns}))
+        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.buckets_stalling"}, pqxx::params{kFailingRuns, vaultId}))
             out.push_back({.vault_id = row[0].as<unsigned int>(), .vault_name = row[1].as<std::string>(),
                            .remote_name = row[2].as<std::string>(), .reason = row[3].as<std::string>(),
-                           .last_at = row[4].as<std::optional<std::time_t>>(), .runs = row[5].as<unsigned int>()});
+                           .last_at = row[4].as<std::optional<std::time_t>>(), .runs = row[5].as<unsigned int>(),
+                           .since = row[6].as<std::optional<std::time_t>>()});
+        return out;
+    });
+}
+
+std::vector<unsigned int> Event::vaultsSynced(const std::optional<unsigned int> vaultId) {
+    return Transactions::exec("SyncEvent::vaultsSynced", [&](pqxx::work& txn) {
+        std::vector<unsigned int> out;
+        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.vaults_synced"}, pqxx::params{vaultId})) out.push_back(row[0].as<unsigned int>());
         return out;
     });
 }

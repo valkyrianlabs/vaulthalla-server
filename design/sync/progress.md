@@ -23,8 +23,10 @@ Neither sends a request to a provider, and neither writes to the database while 
 
 **The registry.** A pass (`sync::Cloud`) begins an entry for its remote, reports its phase (preparing, comparing,
 transferring, finishing), hands over its plan and ends with the status its event gets. Each upload or download task holds a
-`Pass::Transfer` for its place in the plan. Readers take a snapshot. A restart empties the registry, and the next pass
-fills it.
+`Pass::Transfer` for its place in the plan. Readers take a snapshot. A restart empties the registry. Every
+vault's newest run that a stop or a crash cut short is then put back as its last round, from its `sync_event`
+(`ops::sync_status::restoreCutShort`: what it planned and what its last heartbeat stored), so whoever watched it is told how
+far it came. The next pass takes its place.
 
 **Inside a file.** `storage::s3::TransferObserver` is installed on the transferring thread. The bytes come from what
 libcurl counts anyway (its progress callback, throttled to one report every 250 ms), for single PUTs, streamed uploads,

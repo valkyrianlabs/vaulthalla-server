@@ -28,6 +28,8 @@
 // Seed
 #include "seed/include/seed_db.hpp"
 #include "ops/BackupGrants.hpp"
+#include "ops/SyncStatus.hpp"
+#include "sync/Controller.hpp"
 #include "connector/Grants.hpp"
 #include "lockbox/Manager.hpp"
 #include "storage/upstream/Guard.hpp"
@@ -161,6 +163,16 @@ void initDB() {
     vh::seed::reconcileGlobalVaultPolicies();
 }
 
+// A failure is not fatal: such a run then reads as stalled.
+void closeSyncRunsCutShort() {
+    try {
+        if (const auto closed = vh::db::query::sync::Event::closeInterrupted(); closed > 0)
+            vh::log::Registry::vaulthalla()->info("[*] {} sync run(s) were cut short when the server stopped", closed);
+    } catch (const std::exception& e) {
+        vh::log::Registry::vaulthalla()->warn("[!] Closing interrupted sync runs failed: {}", e.what());
+    }
+}
+
 void initDeps() {
     vh::runtime::Deps::init();
     // #357 (D2): the MFA policy (`admins`) is checked against every signed-in web session's refresh row from the first
@@ -203,13 +215,12 @@ void initDeps() {
     } catch (const std::exception& e) {
         vh::log::Registry::vaulthalla()->warn("[!] Marking sealed lockboxes lost failed: {}", e.what());
     }
-    // One server per database: a sync run still open belongs to a process that is gone. Before anything can sync. A failure is not
-    // fatal: such a run then reads as stalled, as it did.
+    // One server per database: a sync run still open belongs to a process that is gone. Before anything can sync.
+    closeSyncRunsCutShort();
     try {
-        if (const auto closed = vh::db::query::sync::Event::closeInterrupted(); closed > 0)
-            vh::log::Registry::vaulthalla()->info("[*] {} sync run(s) were cut short when the server last stopped", closed);
+        vh::ops::sync_status::restoreCutShort();
     } catch (const std::exception& e) {
-        vh::log::Registry::vaulthalla()->warn("[!] Closing interrupted sync runs failed: {}", e.what());
+        vh::log::Registry::vaulthalla()->warn("[!] How far the last sync runs got is not shown: {}", e.what());
     }
     // One publication hook per process: key-backup grants (#362) and connector grants end with their user's rights.
     vh::identities::Manager::setPublishedHook([](const std::vector<uint32_t>& userIds, const bool everyone) {
@@ -323,11 +334,15 @@ void shutdownVaulthalla() {
 
     log->info("[*] Shutting down Vaulthalla services...");
 
+    // First, while everything they need is up: each pass ends as cancelled, with what it did.
+    if (const auto& sync = vh::runtime::Deps::get().syncController) sync->stopPasses();
     stopRuntime();
     // No request can enqueue any more: SIGKILL running converter helpers and join the derive workers while the
     // storage engines and the DB pool they use are still up.
     vh::preview::derive::Queue::instance().shutdown();
     ThreadPoolManager::instance().shutdown();
+    // A pass that didn't get to its end in that time: closed here, as the next start would.
+    closeSyncRunsCutShort();
     // Every listener has stopped. The resumable-upload workers are joined once more: ProtocolService joined them, but a
     // device-listener upload still finishing then could start them again, and a joinable thread left in their static
     // registry aborts the process at exit (#389).

@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = 'e68ad689b3ef55f36adb22006e7ea7910876e5ee1c0e3a3df6d8b2b3dad4dee7'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'd98f2abbded10e0db5ed33ced950158779dc7c80b2a8470d4f2e62edd73edf7e'
+export const WS_MODELS_HASH = '3f6ec0ebe63bbd95bd84dacaac42031eae5659be20e74790c0c86ef7e12f3278'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -106,6 +106,7 @@ export interface WsModels {
     via: ('owner' | 'vault_role' | 'group_role' | 'admin_policy' | 'super_admin')[]
     vault_uid: string | null
     identity_check: WsModels['VaultIdentityCheck']
+    sync_state?: WsModels['VaultSyncState']
   }
   /**
    * An admin role (rbac::role::to_json(Admin), vl-rbac's src/rbac/role/Admin.cpp): its identity, every admin
@@ -4186,9 +4187,9 @@ export interface WsModels {
   /**
    * A vault (vault::model::to_json(Vault), core/src/vault/model/Vault.cpp). S3 vaults add their upstream
    * members (to_json(S3Vault)) where the vault is serialized as its dynamic type: storage.vault.list rows and
-   * storage.vault.get. storage.vault.list and storage.vault.get add `owner`; storage.vault.get adds an S3
-   * vault's `sync` (handler::Vaults::detailsJson). storage.vault.add/update/restore send the base members
-   * only.
+   * storage.vault.get. storage.vault.list and storage.vault.get add `owner` and `sync_state`;
+   * storage.vault.get adds an S3 vault's `sync` (handler::Vaults::detailsJson).
+   * storage.vault.add/update/restore send the base members only.
    */
   'Vault': {
     id: number
@@ -4215,6 +4216,7 @@ export interface WsModels {
     local_bytes?: number | null
     storage_layout?: 'transparent' | 'path_v0' | 'opaque_v1'
     owner?: string
+    sync_state?: WsModels['VaultSyncState']
     remote?: string
     sync?: WsModels['RemoteSyncPolicy']
     manifest?: WsModels['VaultManifestStatus']
@@ -5339,6 +5341,12 @@ export interface WsModels {
    * A page of a vault's recorded sync runs, the newest first (ops::stats::syncRuns).
    */
   'VaultSyncRuns': { vault_id: number; runs: WsModels['SyncRun'][]; limit: number; next_before: number | null }
+  /**
+   * Whether the vault's syncs work, for whoever may see the vault (ops::vaults::SyncStates,
+   * core/src/ops/VaultSyncState.cpp). failing and stalling are what the findings system.storage.sync_failing
+   * and system.storage.sync_stalling name the vault for.
+   */
+  'VaultSyncState': { state: 'ok' | 'failing' | 'stalling' | 'unknown'; since: number | null; reason: string | null }
   /**
    * vaults.*: deleted-vault retention and S3 vault defaults (Config.cpp to_json(VaultsConfig)). Durations are
    * config duration strings ("30s", "5m", "12h", "90d", "2w").

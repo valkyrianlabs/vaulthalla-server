@@ -22,12 +22,11 @@ no access key is stored. `vh aws setup` prints the AWS commands that create the 
 vh api-key create archive --provider aws
 ```
 
-Every other provider uses an access key and its secret. Cloudflare R2:
+Every other provider uses an access key and its secret key. The command asks for the secret key, without an echo. Cloudflare R2:
 
 ```bash
 vh api-key create r2-main \
   --access <access-key> \
-  --secret <secret-key> \
   --provider cloudflare-r2 \
   --endpoint https://<account-id>.r2.cloudflarestorage.com
 ```
@@ -37,11 +36,14 @@ Backblaze B2 example (the endpoint is the account's S3 endpoint, and the region 
 ```bash
 vh api-key create b2-main \
   --access <keyID> \
-  --secret <applicationKey> \
   --provider backblaze-b2 \
   --endpoint https://s3.us-west-004.backblazeb2.com \
   --region us-west-004
 ```
+
+The secret key is never an argument: that would leave it in the shell history and the process list. Without a terminal it is
+the first line of standard input (`vh api-key create b2-main … < b2.secret`). See
+[secrets on the command line](/cli#secrets).
 
 A credential can also administer its account's buckets: see [vh upstream](/cli/upstream).
 
@@ -84,8 +86,8 @@ endpoint saved under another provider) is refused.
 In a terminal, an AWS key needs only `--provider aws`: the command asks for the region and bucket, prints a link that does
 the AWS side, and waits for the code AWS shows. Anywhere else, get the code from [`vh aws setup`](/cli/aws#vh-aws-setup)
 first and pass it as `--setup-code`, or pass `--trust-anchor`, `--profile` and `--role`. The endpoint and region follow the
-trust anchor. Before the key is saved, Vaulthalla gets a session from AWS with it. Every other provider needs `--access`, `--secret` and
-`--endpoint`. AWS accepts those too, but an access key does not expire, and a key created that way shows a warning.
+trust anchor. Before the key is saved, Vaulthalla gets a session from AWS with it. Every other provider needs `--access` and
+`--endpoint`, and the command asks for the secret key. AWS accepts those too, but an access key does not expire, and a key created that way shows a warning.
 
 ::docs-table[vh api-key create]{kind="options" from="cli:api-key create" complete}
 | Option | Aliases | Type | Default | Required | Summary |
@@ -100,9 +102,9 @@ trust anchor. Before the key is saved, Vaulthalla gets a session from AWS with i
 | `--private-key` |  | `file` |  | no | PEM private key file for `--certificate` (mode 0600). |
 | `--chain` |  | `file` |  | no | PEM file with the intermediate certificates of `--certificate`. |
 | `--access` |  | `accessKey` |  | no | Access key for the S3 provider (AWS: prefer IAM Roles Anywhere). |
-| `--secret` |  | `secret` |  | no | Secret key for the S3 provider. |
 | `--endpoint` | `--url` | `endpoint` |  | no | Endpoint URL of the S3 provider (required with an access key; Roles Anywhere uses the region's). |
 | `--region` |  | `region` | `auto` | no | Region for the S3 provider. |
+| `--secret` |  | `flag` |  | no | Ask for the access key's secret key; `--access` asks for it too. |
 
 ## `vh api-key update`
 
@@ -112,7 +114,7 @@ Changes a key in place: vaults that use it stay bound to it. The new credentials
 can list every bucket a vault uses with the key. If a check fails, nothing changes.
 
 The Roles Anywhere options turn an AWS access key into a Roles Anywhere key and delete its stored secret. `--access` with
-`--secret` turns it back. `--managed` returns from certificate files to the certificates Vaulthalla issues.
+`--secret`, which asks for the new secret key, turns it back. `--managed` returns from certificate files to the certificates Vaulthalla issues.
 
 ::docs-table[vh api-key update]{kind="options" from="cli:api-key update" complete}
 | Option | Aliases | Type | Default | Summary |
@@ -125,9 +127,9 @@ The Roles Anywhere options turn an AWS access key into a Roles Anywhere key and 
 | `--certificate` |  | `file` |  | PEM certificate file of your own PKI, instead of the certificates Vaulthalla issues. |
 | `--private-key` |  | `file` |  | PEM private key file for `--certificate` (mode 0600). |
 | `--chain` |  | `file` |  | PEM file with the intermediate certificates of `--certificate`. |
+| `--secret` |  | `flag` |  | Ask for a new secret key. |
 | `--managed` |  | `flag` |  | Go back from certificate files to the certificates Vaulthalla issues. |
 | `--access` |  | `accessKey` |  | Access key for the S3 provider (AWS: prefer IAM Roles Anywhere). |
-| `--secret` |  | `secret` |  | Secret key for the S3 provider. |
 | `--name` |  | `name` |  | New name. |
 | `--provider` |  | `provider` |  | S3 provider. |
 | `--endpoint` | `--url` | `endpoint` |  | Endpoint URL of the S3 provider (required with an access key; Roles Anywhere uses the region's). |

@@ -288,6 +288,15 @@ Registry::Read Registry::read(const RemoteRef remote) const {
     return out;
 }
 
+void Registry::restore(Snapshot ended) {
+    std::scoped_lock lock(mutex_);
+    auto& slot = slots_[ended.remote];
+    if (slot.running || slot.last) return;
+    ended.reason = shownError(std::move(ended.reason));
+    slot.last = std::move(ended);
+    ++slot.revision;
+}
+
 void Registry::forget(const uint32_t vaultId) {
     std::scoped_lock lock(mutex_);
     std::erase_if(passes_, [&](const auto& kv) { return kv.second.vault_id == vaultId; });

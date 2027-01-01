@@ -5,6 +5,7 @@
 #include "sync/model/Throughput.hpp"
 #include "storage/Fwd.hpp"
 #include "sync/Fwd.hpp"
+#include "sync/Stop.hpp"
 #include "vault/model/RemoteRef.hpp"
 
 #include <memory>
@@ -70,7 +71,11 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
 
     [[nodiscard]] bool isRunning() const;
 
-    void interrupt();
+    // The task has no further run. Replaced: one under way ends at its next stage. Anything else ends it now: what waits is left, and
+    // the requests that run are broken off.
+    void interrupt(StopReason reason = StopReason::Replaced);
+    // That it must end now, or that its bucket was paused or taken away meanwhile.
+    [[nodiscard]] std::optional<StopSignal::Stopped> stopped() const;
 
     [[nodiscard]] bool isInterrupted() const;
 
@@ -89,8 +94,12 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
     // Called after each operation it waited for: many quick ones never make it wait a whole beat. Must not throw.
     virtual void betweenOperations() {}
 
+    // To the sync pool, where it is dropped (its promise broken) once the pass must end.
     void push(const std::shared_ptr<Task>& task);
+    // Throw SyncCancelled: when the task was interrupted or must end now; when it must end now; when operations were left for that.
     void handleInterrupt() const;
+    void handleStop() const;
+    void handleLeftUndone() const;
     void repairAtRestOnce() const;
 
     void handleVaultKeyRotation();
@@ -104,6 +113,8 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
     void handleError(const std::string& message) const;
     // An exception that escaped the pass's stages (startTask included): logged and recorded as the pass's error.
     void recordEscapedException(std::exception_ptr error) const;
+    // A run that failed, or left something, because somebody stopped it is cancelled.
+    void settleStop() const;
     // The end of every run, however it ended (RunGuard): not running any more, the event saved, the outcome reported,
     // and a regular task that was not interrupted or replaced rescheduled (rescheduleAfterRun). Never throws.
     void finishRun() noexcept;
@@ -111,12 +122,15 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
     void noteSyncTimes(bool success) const;
     void newEvent();
     // Runs the stages in order and stops at the first that fails or stalls (an exception, or the event left in
-    // ERROR, STALLED or CANCELLED), or once the task is no longer running.
+    // ERROR, STALLED or CANCELLED), before the next once the task was interrupted, or once it is no longer running.
     void runStages(std::span<const Stage> stages) const;
     [[nodiscard]] bool passEnded() const;
 
 protected:
     const storage::Remote* remote_{};   // of `engine`; unset: its only one
+    std::shared_ptr<StopSignal> stop_ = std::make_shared<StopSignal>();
+    std::atomic<StopReason> interruptedFor_{StopReason::Replaced};
+    bool leftUndone_{};   // by processFutures(), as somebody stopped the pass
 
 public:
     // Calls finishRun() when a run's scope ends, on every path.

@@ -107,9 +107,10 @@ export const scriptWs = async (
             frame = null
           }
         }
-        if (frame && owns(frame.command)) {
+        const REACH = 'storage.vault.accessible.list'
+        if (frame && (owns(frame.command) || (frame.command === REACH && owns('storage.vault.list')))) {
           sent.push(frame)
-          const said = answer(frame) ?? { error: 'not scripted', code: 'invalid' }
+          const said = (frame.command === REACH ? reached(frame, answer) : answer(frame)) ?? { error: 'not scripted', code: 'invalid' }
           const answered = frame
           if (said.after) setTimeout(() => ws.send(reply(answered, said)), said.after)
           else if (!said.hold) ws.send(reply(frame, said))
@@ -142,6 +143,18 @@ export const scriptWs = async (
     },
   )
   return sent
+}
+
+// storage.vault.accessible.list: the spec's own rows, or those it scripts for storage.vault.list. What a row leaves out is filled in,
+// so a vault can be opened unless the spec says otherwise.
+const reached = (frame: Frame, answer: (frame: Frame) => Answer | undefined): Answer | undefined => {
+  const rowsOf = (a: Answer | undefined) => (a?.data as { vaults?: Record<string, unknown>[] } | undefined)?.vaults
+  const own = answer(frame)
+  const said = rowsOf(own) ? own : answer({ ...frame, command: 'storage.vault.list' })
+  const rows = rowsOf(said)
+  if (!rows) return said
+  const unlocked = { required: false, by: null, allow_s3: false, allow_shares: false, verified: false, expires_in: null }
+  return { ...said, data: { vaults: rows.map(v => ({ browse: true, manage: true, via: ['admin_policy'], identity_check: unlocked, ...v })) } }
 }
 
 export const count = (sent: Frame[], command: string) => sent.filter(f => f.command === command).length

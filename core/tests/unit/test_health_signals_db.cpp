@@ -12,6 +12,7 @@
 #include "db/query/sync/Event.hpp"
 #include "db/query/sync/Stats.hpp"
 #include "ops/Vaults.hpp"
+#include "ops/VaultSyncState.hpp"
 #include "stats/model/DashboardOverview.hpp"
 #include "stats/model/DbStats.hpp"
 #include "stats/model/RetentionStats.hpp"
@@ -303,7 +304,54 @@ protected:
         return nullptr;
     }
     std::string name() const { return "signals_" + std::to_string(vaults); }
+
+    // The state storage.vault.get has of the vault, which the findings have to agree with; storage.vault.list reads the same.
+    ops::vaults::SyncState state() {
+        using Kind = ops::vaults::SyncState::Kind;
+        const auto out = ops::vaults::SyncStates(superUser, vaultId).of(vaultId);
+        EXPECT_EQ(ops::vaults::toJson(ops::vaults::SyncStates(superUser).of(vaultId)), ops::vaults::toJson(out));
+        EXPECT_EQ(out.kind == Kind::Failing, raised("system.storage.sync_failing") != nullptr);
+        EXPECT_EQ(out.kind == Kind::Stalling, raised("system.storage.sync_stalling") != nullptr);
+        EXPECT_EQ(out.since.has_value(), out.kind == Kind::Failing || out.kind == Kind::Stalling);
+        return out;
+    }
 };
+
+TEST_F(SyncFindingsDbTest, AVaultsStateSaysWhatTheFindingsSay) {
+    using Kind = ops::vaults::SyncState::Kind;
+    const auto ago = [](const ops::vaults::SyncState& of) { return of.since ? std::time(nullptr) - *of.since : -1; };
+    EXPECT_EQ(state().kind, Kind::Unknown) << "nothing ran yet";
+    began(4000, "success");
+    EXPECT_EQ(state().kind, Kind::Ok);
+    began(3000, "error");
+    began(2000, "error");
+    EXPECT_EQ(state().kind, Kind::Ok) << "twice may happen";
+    const auto last = began(1000, "error");
+    sql("UPDATE sync_event SET error_message = E'the bucket\n  said no\n' WHERE id = $1", pqxx::params{last});
+    auto now = state();
+    EXPECT_EQ(now.kind, Kind::Failing);
+    EXPECT_NEAR(ago(now), 3000, 60) << "since the first of them";
+    EXPECT_EQ(now.reason, "the bucket said no") << "in one line";
+    sql("UPDATE sync SET enabled = FALSE WHERE vault_id = $1", pqxx::params{vaultId});
+    EXPECT_EQ(state().kind, Kind::Unknown) << "sync is off";
+    sql("UPDATE sync SET enabled = TRUE WHERE vault_id = $1", pqxx::params{vaultId});
+
+    const auto first = bucket(), second = bucket();
+    for (const int at : {900, 800, 700}) began(at, "success", first);
+    for (const int at : {600, 500, 400}) began(at, "stalled", first, {}, "S3 request budget exceeded for PUT");
+    for (const int at : {650, 550, 450}) began(at, "stalled", second, {}, "S3 request budget exceeded for GET");
+    now = state();
+    EXPECT_EQ(now.kind, Kind::Stalling);
+    EXPECT_NEAR(ago(now), 650, 60);
+    EXPECT_TRUE(now.reason && now.reason->ends_with("-2: S3 request budget exceeded for GET")) << "of the bucket that has longest: " << now.reason.value_or("");
+
+    // Another finding tells these: not stalling here, and not said to be fine.
+    sql("UPDATE sync_event SET stall_reason = 'waiting for disk space: 1 GB free' WHERE status = 'stalled'");
+    EXPECT_EQ(state().kind, Kind::Unknown);
+    began(100, "success", first);
+    began(90, "success", second);
+    EXPECT_EQ(state().kind, Kind::Ok);
+}
 
 TEST_F(SyncFindingsDbTest, AFailingVaultIsNamedWithHowOftenItFailed) {
     began(900, "error");
@@ -350,6 +398,28 @@ TEST_F(SyncFindingsDbTest, AVaultWhoseRunsKeepStallingIsToldWithTheReason) {
     EXPECT_TRUE(raised("system.storage.sync_stalling"));
     began(10, "success", first);
     EXPECT_FALSE(raised("system.storage.sync_stalling"));
+}
+
+// Whoever stopped them: nothing is wrong with the vault, in the findings as in its state. Nor do they hide what is wrong.
+TEST_F(SyncFindingsDbTest, CancelledRunsAreNoFinding) {
+    using Kind = ops::vaults::SyncState::Kind;
+    const auto only = bucket();
+    const auto cancelled = [&](const int from) {
+        for (int i = 5; i > 0; --i) began(from + i * 10, "cancelled", only, {}, "The bucket was paused.");
+    };
+    began(9000, "success", only);
+    cancelled(8000);
+    EXPECT_EQ(state().kind, Kind::Ok);   // which compares it with both findings
+    EXPECT_EQ(health()->errorCount24h, 0u);
+    EXPECT_EQ(overall(), "healthy");
+    for (const int at : {7000, 6000, 5000}) began(at, "error", only);
+    cancelled(4000);
+    EXPECT_EQ(state().kind, Kind::Failing);
+    EXPECT_EQ(health()->errorCount24h, 3u);
+    began(3500, "success", only);
+    for (const int at : {3000, 2000, 1000}) began(at, "stalled", only, {}, "S3 request budget exceeded for PUT");
+    cancelled(100);
+    EXPECT_EQ(state().kind, Kind::Stalling);
 }
 
 TEST_F(SyncFindingsDbTest, AStoppedBucketIsToldByItsVaultsName) {

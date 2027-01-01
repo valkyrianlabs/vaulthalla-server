@@ -15,6 +15,7 @@
 #include "../helpers/versioned_bucket.hpp"
 #include "../helpers/remote_of.hpp"
 
+#include "ops/SyncStatus.hpp"
 #include "ops/Vaults.hpp"
 #include "storage/RemoteAccess.hpp"
 #include "vault/APIKeyManager.hpp"
@@ -32,6 +33,8 @@
 #include "db/query/fs/File.hpp"
 #include "db/query/sync/Event.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
+#include "db/query/sync/Stats.hpp"
+#include "db/query/vault/Vault.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
 #include "runtime/Deps.hpp"
@@ -43,6 +46,8 @@
 #include "sync/Cloud.hpp"
 #include "sync/Controller.hpp"
 #include "sync/Local.hpp"
+#include "sync/Progress.hpp"
+#include "stats/model/VaultSyncHealth.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/Event.hpp"
 #include "sync/model/RemotePolicy.hpp"
@@ -171,7 +176,7 @@ TEST(SyncRetryDelay, FailuresBackOffFromTheIntervalUpToTheCap) {
     EXPECT_EQ(delay(Status::ERROR, seconds(300), 4), seconds(2400));
     EXPECT_EQ(delay(Status::ERROR, seconds(300), 5), seconds(3600)) << "capped at an hour";
     EXPECT_EQ(delay(Status::ERROR, seconds(300), 1000), seconds(3600));
-    EXPECT_EQ(delay(Status::CANCELLED, seconds(300), 2), seconds(600));
+    EXPECT_EQ(delay(Status::CANCELLED, seconds(300), 2), seconds(300)) << "somebody stopped it: no failure either";
     EXPECT_EQ(delay(Status::RUNNING, seconds(300), 1), seconds(300)) << "a pass that never got its status";
     EXPECT_EQ(delay(Status::ERROR, seconds(7200), 4), seconds(7200)) << "never sooner than the vault's own interval";
 }
@@ -270,7 +275,24 @@ protected:
         tearDownDbSuite();
     }
 
-    void TearDown() override { sync::Cloud::setEventHooks({}); }
+    void TearDown() override {
+        sync::Cloud::setEventHooks({});
+        sync::Cloud::setBeatForTesting(std::nullopt);
+    }
+
+    static db::query::sync::Event::Run lastRun(const CloudVault& v) { return db::query::sync::Event::runs(v.id(), {.limit = 1}).at(0); }
+
+    // A dozen files to send, and what happens when the third of them starts.
+    static constexpr uint64_t kFiles = 12;
+    static CloudVault dozen(const std::function<void(const CloudVault&)>& atTheThird) {
+        const auto v = vault();
+        for (uint64_t i = 0; i < kFiles; ++i) write(v, "/" + std::to_string(i) + ".txt", "twelve bytes");
+        // Without a hold on the bucket, which has the hook.
+        v.bucket->beforePut = [engine = std::weak_ptr(v.engine), atTheThird, started = std::make_shared<std::atomic<int>>(0)](const std::string&) {
+            if (++*started == 3) atTheThird({engine.lock(), nullptr, {}});
+        };
+        return v;
+    }
 
     static CloudVault vault() {
         return test_support::versioned::makeCloudVault(superUser, "sps", Versioning::Unversioned, false);
@@ -778,6 +800,151 @@ TEST_F(SyncPassSchedulingDb, ScopedAndInterruptedPassesAreNotRescheduled) {
     EXPECT_TRUE(midPass->isInterrupted());
     EXPECT_FALSE(midPass->isRunning());
     EXPECT_EQ(timesQueued(midPass), 0u);
+}
+
+// Whoever stops a pass: it is cancelled at that moment, says why, and keeps what it did. No failure, and no backing off.
+TEST_F(SyncPassSchedulingDb, AStoppedPassIsCancelledWithWhatItDid) {
+    using sync::StopReason;
+    struct Case {
+        const char* reason;
+        std::function<void(const CloudVault&, sync::Local&)> stop;
+    };
+    const PoolSizing sizing({.syncWorkers = 2, .syncPasses = 0});
+    const auto live = sync::progress::registry();
+    const auto own = std::make_shared<sync::Controller>();
+    for (const auto& [reason, stop] : {
+             // On another engine of the vault than the pass has, as after a change of its settings.
+             Case{"The bucket was paused.", [](const CloudVault& v, sync::Local&) {
+                      const storage::CloudEngine now(std::static_pointer_cast<vault::model::S3Vault>(db::query::vault::Vault::getVault(v.id())));
+                      now.remotes().front()->setState(vault::model::RemoteState::Paused);
+                  }},
+             Case{"The server was stopped.", [](const CloudVault&, sync::Local& pass) { pass.interrupt(StopReason::ServerStopped); }},
+             Case{"Sync was turned off for this vault.", [&](const CloudVault& v, sync::Local&) {
+                      v.engine->sync->enabled = false;
+                      own->refreshEngines();
+                  }},
+         }) {
+        SCOPED_TRACE(reason);
+        std::shared_ptr<sync::Local> pass;
+        const auto v = dozen([&](const CloudVault& vault) { stop(vault, *pass); });
+        own->refreshEngines();
+        for (const auto& task : own->queuedTasks())
+            if (task->engine == v.engine) pass = task;
+        ASSERT_TRUE(pass);
+
+        (*pass)();
+        v.bucket->beforePut = {};
+
+        const auto run = lastRun(v);
+        EXPECT_EQ(run.status, "cancelled") << run.error_message.value_or("") << run.stall_reason.value_or("");
+        EXPECT_EQ(run.stall_reason, reason);
+        EXPECT_FALSE(run.error_message || run.error_code);
+        EXPECT_TRUE(run.ended_at);
+        EXPECT_EQ(run.num_failed_ops, 0u) << "what was left failed at nothing";
+        EXPECT_EQ(pass->consecutiveFailures, 0u);
+        const auto sent = run.num_ops_total;
+        EXPECT_GE(sent, 1u);
+        EXPECT_LT(sent, kFiles);
+        EXPECT_GT(run.bytes_up, 0u);
+
+        const auto health = db::query::sync::Stats::getVaultSyncHealth(v.id());
+        EXPECT_EQ(health->errorCount24h, 0u);
+        EXPECT_EQ(health->failedOps24h, 0u);
+
+        const auto shown = live->read(remoteOf(v.id())).last;
+        ASSERT_TRUE(shown);
+        EXPECT_EQ(shown->status, "cancelled");
+        EXPECT_EQ(shown->reason, reason);
+        EXPECT_EQ(shown->total.files, kFiles);
+        EXPECT_EQ(shown->done.files, sent);
+        EXPECT_EQ(shown->failed.files, 0u);
+
+        // The next process knows as much, from the row.
+        live->forget(v.id());
+        ops::sync_status::restoreCutShort();
+        const auto restored = live->read(remoteOf(v.id())).last;
+        ASSERT_TRUE(restored);
+        EXPECT_EQ(restored->run_uuid, shown->run_uuid);
+        EXPECT_EQ(restored->status, "cancelled");
+        EXPECT_EQ(restored->reason, reason);
+        EXPECT_EQ(restored->total.files, kFiles);
+        EXPECT_EQ(restored->total.bytes, shown->total.bytes);
+        EXPECT_EQ(restored->done.files, sent);
+        EXPECT_EQ(restored->done.bytes, run.bytes_up);
+        EXPECT_EQ(restored->failed.files, 0u);
+    }
+}
+
+// The record of a run nobody ended (kill -9) has what its last heartbeat stored.
+TEST_F(SyncPassSchedulingDb, ARunCutShortKeepsWhatItHadDone) {
+    const PoolSizing sizing({.syncWorkers = 2, .syncPasses = 0});
+    sync::Cloud::setBeatForTesting(std::chrono::milliseconds(0));
+    std::atomic<int> started{0};
+    std::optional<db::query::sync::Event::Run> closed;
+    std::vector<db::query::sync::Event::CutShort> known;
+    const auto v = vault();
+    for (uint64_t i = 0; i < kFiles; ++i) write(v, "/" + std::to_string(i) + ".txt", "twelve bytes");
+    v.bucket->beforePut = [&](const std::string&) {
+        if (++started != static_cast<int>(kFiles)) return;
+        const auto until = std::chrono::steady_clock::now() + seconds(5);
+        while (lastRun(v).bytes_up == 0 && std::chrono::steady_clock::now() < until) std::this_thread::yield();
+        db::query::sync::Event::closeInterrupted();   // as the next start does
+        closed = lastRun(v);
+        known = db::query::sync::Event::cutShort();
+    };
+    const auto pass = std::make_shared<sync::Cloud>(v.engine);
+    (*pass)();
+    v.bucket->beforePut = {};
+
+    ASSERT_TRUE(closed);
+    EXPECT_EQ(closed->status, "cancelled");
+    EXPECT_EQ(closed->stall_reason, db::query::sync::Event::kServerStopped);
+    EXPECT_GT(closed->bytes_up, 0u);
+    EXPECT_GE(closed->num_ops_total, 1u);
+    EXPECT_LT(closed->num_ops_total, kFiles);
+    EXPECT_EQ(closed->num_failed_ops, 0u) << "what waits or runs is no failure";
+    const auto it = std::ranges::find(known, v.id(), [](const auto& run) { return run.remote.vault_id; });
+    ASSERT_NE(it, known.end());
+    EXPECT_EQ(it->files_planned, kFiles);
+    EXPECT_GE(it->files, closed->num_ops_total);
+    EXPECT_LT(it->files, kFiles);
+
+    // Its own end counts as it always did.
+    EXPECT_EQ(pass->event->status, Status::SUCCESS) << pass->event->error_message;
+    EXPECT_EQ(lastRun(v).num_ops_total, kFiles);
+    EXPECT_TRUE(std::ranges::none_of(db::query::sync::Event::cutShort(), [&](const auto& run) { return run.remote.vault_id == v.id(); }));
+}
+
+// The server's own stop: the passes the controller handed out end by themselves, and it hands out no more.
+TEST_F(SyncPassSchedulingDb, StoppingTheServerEndsTheRunningPasses) {
+    const PoolSizing sizing({.syncWorkers = 2, .syncPasses = 0});
+    const auto before = runtime::Deps::get().syncController;
+    const auto own = std::make_shared<sync::Controller>();
+    runtime::Deps::setSyncController(own);
+    std::promise<void> under, go;
+    const auto wait = go.get_future().share();
+    const auto v = dozen([&](const CloudVault&) {
+        under.set_value();
+        wait.wait();
+    });
+    own->start();
+    (void)own->runNow(v.id());
+    const bool ran = under.get_future().wait_for(seconds(10)) == std::future_status::ready;
+    own->stopPasses();
+    go.set_value();
+    const auto until = std::chrono::steady_clock::now() + seconds(10);
+    while (own->passRunning(v.id()) && std::chrono::steady_clock::now() < until) std::this_thread::yield();
+    own->stop();
+    (void)ThreadPoolManager::instance().syncPassPool()->waitIdle(std::chrono::steady_clock::now() + seconds(10));
+    runtime::Deps::setSyncController(before);
+    v.bucket->beforePut = {};
+
+    ASSERT_TRUE(ran);
+    const auto run = lastRun(v);
+    EXPECT_EQ(run.status, "cancelled");
+    EXPECT_EQ(run.stall_reason, "The server was stopped.");
+    EXPECT_LT(run.num_ops_total, kFiles);
+    EXPECT_TRUE(own->queuedTasks().empty());
 }
 
 // sync::Local (a local vault's pass) runs under the same guard.

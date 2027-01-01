@@ -280,6 +280,17 @@ TEST_F(EmailSettingsDeviceDb, AProviderKeyIsTypedOrReadAlsoWithYes) {
     using Ses = email::providers::SesProvider;
     EXPECT_EQ(secrets->getSecret(Ses::kAccessKeySecret), "AKIAEXAMPLE");
     EXPECT_EQ(secrets->getSecret(Ses::kSecretKeySecret), "a-secret-access-key");
+    for (const auto* line : {"email provider resend set --yes --api-key re_argument", "email provider ses set --yes --secret --access AKIAARGUMENT",
+                             "email provider ses set --yes --access --secret a-secret-argument"}) {
+        const auto refused = vh(line, {"re_piped", "piped"}, At::Pipe);
+        EXPECT_NE(refused.result->exit_code, 0) << line;
+        EXPECT_EQ(refused.asked, 0u) << line;
+        EXPECT_NE(refused.result->stderr_text.find(" takes no value"), std::string::npos) << refused.result->stderr_text;
+        EXPECT_EQ(refused.result->stderr_text.find("argument"), std::string::npos) << refused.result->stderr_text;
+    }
+    EXPECT_EQ(secrets->getSecret(kResend), "re_third");
+    EXPECT_EQ(secrets->getSecret(Ses::kAccessKeySecret), "AKIAEXAMPLE");
+    EXPECT_EQ(secrets->getSecret(Ses::kSecretKeySecret), "a-secret-access-key");
     const auto which = vh("email provider ses set --yes", {"AKIAOTHER"}, At::Pipe);
     EXPECT_EQ(which.asked, 0u);
     EXPECT_NE(which.result->stderr_text.find("--access --secret"), std::string::npos) << which.result->stderr_text;

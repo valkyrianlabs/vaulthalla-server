@@ -10,7 +10,8 @@
 // What events about changed settings have in common, a server's (ops/Config.hpp) and a vault's (ops/VaultSettings.hpp).
 namespace vh::ops::told {
 
-// For a value nobody gets to read: "(set, its value is not told)", "(changed, its value is not told)", "(cleared)".
+// For a value nobody gets to read: "(set, its value is not told)", "(cleared)", and "(its value is not told)" for one that changed,
+// which is what such an event says already.
 [[nodiscard]] std::string secretInWords(bool wasSet, bool isSet);
 
 // Over which channel the change came (console: web, `vh`: host, Desktop: device, an AI app: agent) and from which paired device,

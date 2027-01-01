@@ -145,9 +145,11 @@ def upgrade(server: Server, packages: Path) -> dict:
 
 def add_provider_key(w: World, server: str) -> None:
     """The bucket credential. The provider is AWS as far as the server knows: that is what has archive tiers."""
-    w.servers[server].vh("api-key", "create", "main", "--access", "AKIAVHHREHEARSAL0000", "--secret",
-                         "NotARealSecretOnlyForTheRehearsal000000",
-                         "--provider", "aws", "--endpoint", w.provider.endpoint, "--region", "us-east-1")
+    secret = "NotARealSecretOnlyForTheRehearsal000000"
+    command = ("api-key", "create", "main", "--access", "AKIAVHHREHEARSAL0000", "--provider", "aws",
+               "--endpoint", w.provider.endpoint, "--region", "us-east-1")
+    if w.servers[server].vh(*command, stdin=secret + "\n", check=False).returncode != 0:
+        w.servers[server].vh(*command, "--secret", secret)  # a release that still took it as an argument (up to 1.45)
 
 
 def create_vault(w: World, v: Vault) -> None:

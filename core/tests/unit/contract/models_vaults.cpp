@@ -15,6 +15,7 @@
 #include "protocols/ws/Session.hpp"
 #include "ops/Mirrors.hpp"
 #include "ops/Vaults.hpp"
+#include "ops/VaultSyncState.hpp"
 #include "protocols/ws/handler/vault/Vaults.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "vault/model/APIKey.hpp"
@@ -109,6 +110,15 @@ void checkVaultModels(Checker& c) {
     const auto s3 = s3Vault();
     for (const auto& row : json(std::vector<std::shared_ptr<Vault>>{local, s3}))
         c.check(row, "Vault", "storage.vault.list row (before the handler adds owner)");
+    for (const auto& state : {ops::vaults::SyncState{}, ops::vaults::SyncState{.kind = ops::vaults::SyncState::Kind::Ok},
+                              ops::vaults::SyncState{.kind = ops::vaults::SyncState::Kind::Failing, .since = kT0, .reason = "AccessDenied"},
+                              ops::vaults::SyncState{.kind = ops::vaults::SyncState::Kind::Stalling, .since = kT0}})
+        for (auto [row, model] : {std::pair{json(Vaults::detailsJson({.vault = local, .sync = nullptr, .owner_name = "", .remote = "none"})), "Vault"},
+                                  std::pair{ops::vaults::toJson({.vault = local, .owner_name = "", .browse = true, .manage = false,
+                                                                 .via = {ops::vaults::AccessVia::VaultRole}}), "AccessibleVault"}}) {
+            row["sync_state"] = ops::vaults::toJson(state);   // as the handlers add it
+            c.check(row, model, "storage.vault.list, get and accessible.list say whether the syncs work");
+        }
     c.check(Vaults::detailsJson({.vault = s3, .sync = remotePolicy(true), .owner_name = "alice", .remote = "attached"}), "Vault",
             "storage.vault.get of an S3 vault with request limits");
     c.check(Vaults::detailsJson({.vault = s3, .sync = remotePolicy(false), .owner_name = "alice", .remote = "attached",

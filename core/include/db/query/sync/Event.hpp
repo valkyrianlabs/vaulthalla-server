@@ -64,12 +64,23 @@ public:
         std::size_t limit{100};
     };
     static std::vector<Run> runs(unsigned int vaultId, const RunsWanted& wanted);
+    // With what the run did so far (sync::model::Event::soFar), called by the pass's own thread.
     static void heartbeat(const EventPtr& event);
     // Closes every run still open, each at its last heartbeat (or its start), and returns how many. For the start of the server, before
     // anything syncs: one server per database, so whoever ran them is gone. They end as `cancelled` with kServerStopped as stall_reason:
-    // that is no error, neither in the counts nor as the last one.
+    // that is no error, neither in the counts nor as the last one. What their last heartbeat stored of what they did stays.
     static constexpr std::string_view kServerStopped = "The server stopped during this run.";
     static std::size_t closeInterrupted();
+    // The newest run of each bucket in use, where it was cancelled with files to move: how far it got, for who watched it
+    // (sync::progress::Registry::restore, at the start).
+    struct CutShort {
+        ::vh::vault::model::RemoteRef remote;
+        std::string run_uuid{}, trigger{};
+        std::time_t started_at{}, ended_at{};
+        std::string reason{};
+        std::uint64_t files_planned{}, bytes_planned{}, files{}, bytes{};
+    };
+    static std::vector<CutShort> cutShort();
 
     // Vaults (sync on) whose last kFailingRuns finished passes all ended in error, by id, each with its last error. A pass that is running, or
     // one a budget stopped (stalled, a finding of its own), changes nothing.
@@ -80,8 +91,11 @@ public:
         std::optional<std::time_t> last_at{};
         std::string vault_name{};
         unsigned int runs = kFailingRuns;     // failed since the last one that succeeded
+        std::optional<std::time_t> since{};   // the start of the first of these
     };
-    static std::vector<Failing> vaultsFailing();
+    static std::vector<Failing> vaultsFailing(std::optional<unsigned int> vaultId = std::nullopt);   // of every vault, or of one
+    // Vaults (sync on) with a pass that succeeded, by id.
+    static std::vector<unsigned int> vaultsSynced(std::optional<unsigned int> vaultId = std::nullopt);
 
     // Buckets in use (sync on) whose last kFailingRuns finished passes all stalled, such as at their request limit, by vault. What a vault
     // without a bucket recorded counts as one.
@@ -92,8 +106,9 @@ public:
         std::string reason{};                 // the last one's
         std::optional<std::time_t> last_at{};
         unsigned int runs = kFailingRuns;     // stalled since the last one that ended otherwise
+        std::optional<std::time_t> since{};   // the start of the first of these
     };
-    static std::vector<Stalling> bucketsStalling();
+    static std::vector<Stalling> bucketsStalling(std::optional<unsigned int> vaultId = std::nullopt);
 
     // Passes that ended in error, since <= end < until, newest first (health::events).
     struct FailedRun {

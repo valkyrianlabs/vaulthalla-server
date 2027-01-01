@@ -277,7 +277,7 @@ TEST_F(SyncProgress, APauseLeavesNothingFailed) {
     pass_.plan(files({1 * GB, 1 * GB}), 0, 8);
     pass_.transfer(0).start();
     pass_.transfer(0).failed("the remote is paused");
-    pass_.finish("stalled", "stopped: the remote was paused", true);
+    pass_.finish("cancelled", "The bucket was paused.", true);
     EXPECT_EQ(registry->read(kRemote).last->failed.files, 0u);
 }
 

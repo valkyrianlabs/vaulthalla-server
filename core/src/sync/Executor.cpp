@@ -38,6 +38,7 @@ void Executor::run(const std::shared_ptr<Cloud>& ctx, const std::vector<model::A
             bool first = true;
             for (const auto& a : plan) {
                 if (a.type != type) continue;
+                ctx->handleStop();
                 if (a.after_upload_of && std::ranges::none_of(ctx->completedActions, [&](const model::Action& done) {
                         return done.type == model::ActionType::Upload && done.local->id == a.after_upload_of;
                     }))
@@ -67,6 +68,7 @@ void Executor::run(const std::shared_ptr<Cloud>& ctx, const std::vector<model::A
         }
         if (stopped) std::rethrow_exception(stopped);
         // After the phase's outcomes are recorded: the uploads that completed before the budget ran out count.
+        ctx->handleLeftUndone();
         throwIfS3BudgetExceeded(ctx);
     }
 }

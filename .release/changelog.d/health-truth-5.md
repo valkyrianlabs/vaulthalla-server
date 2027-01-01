@@ -1,0 +1,6 @@
+- Breaking: vh api-key create|update refuse --secret <value>; the secret access key is asked for or read from standard input
+- Breaking: vh secret set mfa-pepper asks for the recovery code (or reads standard input) instead of taking --code
+- Fix: vh email provider set and vh upstream admin enable refuse a secret as an option's value instead of ignoring it
+- Fix: setting a linked server's or account's vault role to what it is leaves no audit event
+- storage.vault.list, storage.vault.get, storage.vault.accessible.list: new sync_state per vault; the console shows it to everybody who sees the vault
+- Fix: Files, Gifts, Shares and the command palette list every vault the account can open

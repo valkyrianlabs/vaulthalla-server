@@ -8,7 +8,7 @@ import { movedHref } from '../moved.ts'
 import { FINDINGS_COPY as C } from './copy.ts'
 
 export type HealthFindings = WsModels['HealthFindings']
-export type Finding = WsModels['HealthFinding']
+export type Finding = WsModels['HealthFinding'] & { title_here?: string }   // title_here: on the page of what it is about
 export type Mark = WsModels['HealthFindingMark']
 export type Remedy = WsModels['HealthRemedy']
 export type FindingSeverity = Finding['severity']
@@ -17,6 +17,7 @@ export type FindingSeverity = Finding['severity']
 export const FINDINGS_PAYLOAD = { include_catalog: true } as const
 // meta.hello capability for health.subscribe / health.changed (§6).
 export const PUSH_CAPABILITY = 'health.push'
+export const titleOf = (f: Pick<Finding, 'title' | 'class_title' | 'title_here'>) => f.title_here || f.class_title || f.title
 const who = (mark: Pick<Mark, 'set_by_name'>) => mark.set_by_name || C.someone
 
 // A mark in words: who acknowledged it and when, or who silenced it and until when.

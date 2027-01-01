@@ -28,7 +28,8 @@ static const auto keyNamePos = Positional::Alias("api_key_name", "Name for the n
 static const auto keyNameOpt = Optional::Mirrored("api_key_name", "Name for the new API key", "name");
 static const auto accessKey = Optional::Single(
     "access_key", "Access key for the S3 provider (AWS: prefer IAM Roles Anywhere)", "access", "accessKey");
-static const auto secretKey = Optional::Single("secret_key", "Secret key for the S3 provider", "secret", "secret");
+static const auto secretKey = Flag::Alias("secret_key", "Ask for the access key's secret key; --access asks for it too", "secret");
+static const auto newSecretKey = Flag::Alias("secret_key", "Ask for a new secret key", "secret");
 static const auto provider = Option::Mirrored("s3_provider", "S3 provider (" + usage_provider() + ")", "provider");
 static const auto endpoint = Optional::Multi(
     "endpoint", "Endpoint URL of the S3 provider (required with an access key; Roles Anywhere uses the region's)",
@@ -86,20 +87,22 @@ std::shared_ptr<CommandUsage> create(const std::weak_ptr<CommandUsage>& parent) 
     cmd->aliases = {"create", "new", "add", "mk"};
     cmd->effect = CommandEffect::Write;
     cmd->description = "Create a new API key for accessing S3 storage. For AWS use IAM Roles Anywhere: temporary "
-                       "credentials instead of an access key that never expires. In a terminal, --provider aws alone asks for "
+                       "credentials instead of an access key that never expires. The secret key of an access key is typed at a "
+                       "terminal or read from standard input, never an argument. In a terminal, --provider aws alone asks for "
                        "what it needs and prints a link that does the AWS side.";
     cmd->positionals = { keyNamePos };
     cmd->required = { provider };
-    cmd->optional = withRolesAnywhere({accessKey, secretKey, endpoint, region});
+    cmd->optional = withRolesAnywhere({accessKey, endpoint, region});
+    cmd->optional_flags = { secretKey };
     cmd->examples = {
         {"vh api-key create archive --provider aws",
          "Create the AWS key 'archive': opens with a link that sets up AWS, then asks for the code it shows."},
         {"vh api-key create archive --provider aws --setup-code <code>",
          "The same in two steps, with the code from vh aws setup archive."},
-        {"vh api-key create mykey --access <accessKey> --secret <secret> --provider aws --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1",
-         "Create an AWS key from an IAM user's access key (not recommended)."},
-        {"vh api-key mk r2key --access <accessKey> --secret <secret> --provider cloudflare-r2 --endpoint https://<account_id>.r2.cloudflarestorage.com",
-         "Create a new API key named 'r2key' for Cloudflare R2 (using alias)."}
+        {"vh api-key create mykey --access <accessKey> --provider aws --endpoint https://s3.us-east-1.amazonaws.com --region us-east-1",
+         "Create an AWS key from an IAM user's access key (not recommended); asks for its secret key."},
+        {"vh api-key mk r2key --access <accessKey> --provider cloudflare-r2 --endpoint https://<account_id>.r2.cloudflarestorage.com < r2.secret",
+         "Create a new API key named 'r2key' for Cloudflare R2, with the secret key in a file."}
     };
     return cmd;
 }
@@ -112,13 +115,13 @@ std::shared_ptr<CommandUsage> update(const std::weak_ptr<CommandUsage>& parent) 
                        "anything is saved. The Roles Anywhere options turn an AWS access key into a Roles Anywhere key and "
                        "delete its stored secret; --access with --secret turns it back.";
     cmd->positionals = { editPos };
-    cmd->optional = withRolesAnywhere({accessKey, secretKey, newName, newProvider, endpoint, newRegion});
-    cmd->optional_flags = { managedCertificatesFlag() };
+    cmd->optional = withRolesAnywhere({accessKey, newName, newProvider, endpoint, newRegion});
+    cmd->optional_flags = { newSecretKey, managedCertificatesFlag() };
     cmd->examples = {
         {"vh api-key update 42 --setup-code <code>",
          "Convert the AWS key with ID 42 to IAM Roles Anywhere, with the code from vh aws setup 42."},
         {"vh api-key update archive --duration 3600", "Change the session length of a Roles Anywhere key."},
-        {"vh api-key update b2-main --access <accessKey> --secret <secret>", "Replace a key's credentials."}
+        {"vh api-key update b2-main --access <accessKey> --secret", "Replace a key's credentials; asks for the new secret key."}
     };
     return cmd;
 }

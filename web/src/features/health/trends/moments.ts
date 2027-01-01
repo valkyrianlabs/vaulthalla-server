@@ -40,8 +40,8 @@ export interface Known {
 const severityOf = (v: unknown): 'warning' | 'error' | null => (v === 'error' || v === 'warning' ? v : null)
 // A finding's card, where nothing says it: the class begins with it.
 const cardOf = (cls: string, cards: Map<string, string>) => cards.get(cls) ?? cls.split('.').slice(0, 2).join('.')
-const about = (trend: Pick<Trend, 'source'>, card: string) =>
-  card === trend.source || (trend.source === 'system.cache' && (card === 'system.fs_cache' || card === 'system.http_cache'))
+const about = (trend: Pick<Trend, 'source'> | null, card: string) =>
+  trend === null || card === trend.source || (trend.source === 'system.cache' && (card === 'system.fs_cache' || card === 'system.http_cache'))
 
 const KIND: Record<string, MomentKind> = {
   finding_opened: 'opened',
@@ -87,8 +87,8 @@ export interface History {
   hidesChanges: boolean
 }
 
-// `events` is the answer of health.events.list, null where the server has none; `cards` tells a class's card.
-export const historyOf = (trend: Pick<Trend, 'source'>, [from, to]: [number, number], events: unknown, known: Known[], cards: Map<string, string>): History => {
+// `trend`: what it is about; null: findings about anything. `events` is the answer of health.events.list, null where the server has none; `cards` tells a class's card.
+export const historyOf = (trend: Pick<Trend, 'source'> | null, [from, to]: [number, number], events: unknown, known: Known[], cards: Map<string, string>): History => {
   const mine = known.filter(f => about(trend, f.card_id) && severityOf(f.severity))
   if (!events) {
     const open = mine.filter(f => f.opened_at !== null && f.opened_at < to)
@@ -148,4 +148,13 @@ export const historyOf = (trend: Pick<Trend, 'source'>, [from, to]: [number, num
     if (!told && f.opened_at !== null && f.opened_at < to) open.push({ from: Math.max(from, f.opened_at), to, severity: severityOf(f.severity)! })
   }
   return { moments, open: open.filter(s => s.to > s.from).sort((a, b) => a.from - b.from), truncatedAt: answer.truncated === true && list.length ? list[0].at : null, hidesChanges: Array.isArray(answer.omitted) && answer.omitted.includes('config_changed') }
+}
+
+// What happened in the hour before a finding opened, whatever it is about: everything but the finding itself. It was near in time;
+// nothing says that it is why.
+export const BEFORE_SECONDS = 3600
+export const beforeOpening = (finding: { class: string; subject: string }, openedAt: number, events: unknown): Pick<History, 'moments' | 'hidesChanges'> => {
+  const answer = obj(events)
+  const others = (Array.isArray(answer.events) ? answer.events.map(obj) : []).filter(e => e.class !== finding.class || (str(e.subject) ?? '') !== finding.subject)
+  return historyOf(null, [openedAt - BEFORE_SECONDS, openedAt], { ...answer, events: others }, [], new Map())
 }

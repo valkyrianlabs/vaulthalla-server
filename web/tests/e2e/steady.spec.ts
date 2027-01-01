@@ -22,13 +22,15 @@ const shot = async (page: Page, name: string) => {
 
 // --- a vault whose syncs fail
 
-const subject = (id: number, name: string, reason: string, detail: string) => ({ kind: 'vault', id: String(id), name, reason, detail, at: NOW - 600, record_id: null })
-const FAILING = { ...syncFailing, severity: 'error', subjects: [subject(4, 'Photos', 'sync_failed', '[FSTask:initBins] S3 GET failed (HTTP 403): <Error><Message>Access Denied</Message></Error>')] }
-const STALLING = { ...syncFailing, class: 'system.storage.sync_stalling', subjects: [subject(5, 'Family tapes', 'sync_stalled', 'b2: S3 request budget exceeded for PUT')] }
+const sync_state = (state: string, reason: string | null = null) => ({ state, since: state === 'ok' ? null : NOW - 7200, reason })
+const FAILS = { ...vault(4, 'Photos'), sync_state: sync_state('failing', '[FSTask:initBins] S3 GET failed (HTTP 403): <Error><Message>Access Denied</Message></Error>') }
+const STALLS = { ...vault(5, 'Family tapes'), sync_state: sync_state('stalling', 'b2: S3 request budget exceeded for PUT') }
+const SYNCS = { ...vault(6, 'Documents'), sync_state: sync_state('ok') }
 const row = (page: Page, name: string) => page.locator('tbody tr').filter({ hasText: name })
 
 test('a vault whose syncs fail says so in the list and on its page, and storage is called storage', async ({ page }) => {
-  const { sent, change } = await start(page, ADMIN, { findings: [FAILING, STALLING], vaults: [vault(4, 'Photos'), vault(5, 'Family tapes'), vault(6, 'Documents')] }, '/vaults')
+  await page.clock.install()
+  const { sent, state } = await start(page, ADMIN, { vaults: [FAILS, STALLS, SYNCS] }, '/vaults')
   await expect(row(page, 'Documents')).toContainText('Storage healthy')
   await page.waitForTimeout(500)
   await shot(page, 'vaults-list')
@@ -43,10 +45,36 @@ test('a vault whose syncs fail says so in the list and on its page, and storage 
   await expect(header).toContainText('Storage healthy')
   await shot(page, 'vault-header')
   await expect(header.getByRole('link', { name: 'Sync failing' })).toHaveAttribute('href', '/vaults/4/sync')
-  // And why, in plain words.
+  // And why, in plain words, except over the Overview, whose own rows say it.
+  await expect(header).toContainText('Since ')
+  await expect(header).not.toContainText('Access Denied')
+  await page.getByRole('link', { name: 'Access', exact: true }).click()
   await expect(header).toContainText('S3 GET failed (HTTP 403): Access Denied')
-  await change({ findings: [] })
+  // It is read again by itself.
+  state.vaults = [{ ...FAILS, sync_state: sync_state('ok') }, STALLS, SYNCS]
+  await page.clock.fastForward(31_000)
   await expect(header.getByRole('link', { name: 'Sync failing' })).toHaveCount(0)
+})
+
+test('an account that may not read Health is told of a vault that doesn’t sync as well, and why only where the server says so', async ({ page }) => {
+  // Of its own vault it is told all; of another's only that it fails, as it may not read its runs.
+  const other = { ...FAILS, id: 9, name: 'Studio', owner_id: 8, sync_state: sync_state('failing') }
+  const { sent } = await start(page, ['admin.vaults.self.view', 'admin.vaults.user.view'], { vaults: [FAILS, other, SYNCS] }, '/vaults')
+  await expect(row(page, 'Photos').getByRole('link', { name: 'Sync failing' })).toHaveAttribute('href', '/vaults/4/sync')
+  await expect(row(page, 'Studio')).toContainText('Sync failing')
+  await expect(row(page, 'Studio').getByRole('link', { name: 'Sync failing' })).toHaveCount(0)
+  await expect(row(page, 'Documents')).not.toContainText('Sync')
+
+  await row(page, 'Photos').getByRole('link', { name: 'Photos' }).click()
+  const header = page.locator('main header').first()
+  await expect(header.getByTestId('vault-sync-trouble')).toHaveText(/^Sync failingSince /)
+  await page.getByRole('link', { name: 'Access', exact: true }).click()
+  await expect(header.getByTestId('vault-sync-trouble')).toContainText(/Access Denied.*Since /)
+  await page.goto('/vaults/9')
+  await expect(header.getByTestId('vault-sync-trouble')).toHaveText(/^Sync failingSince /)
+  await shot(page, 'vault-header-without-health')
+  // None of it is asked of Health, which would refuse.
+  expect(count(sent, 'health.findings.list')).toBe(0)
 })
 
 // --- a server that goes away

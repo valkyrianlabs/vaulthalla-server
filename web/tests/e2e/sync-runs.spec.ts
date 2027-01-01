@@ -62,7 +62,8 @@ const open = async (page: Page, { capable = true, vault = VAULT as object, runs 
   }
   const sent = await scriptWs(page, c => /^(meta\.hello$|storage\.|stats\.|sync\.|vault\.|pricing\.|recovery\.)/.test(c), answer)
   await page.goto(path)
-  await expect(page.getByRole('heading', { name: 'Sync status' })).toBeVisible()
+  // Behind a run that its link opened, too.
+  await expect(page.getByRole('heading', { name: 'Sync status', includeHidden: true })).toBeVisible()
   return sent
 }
 
@@ -166,6 +167,7 @@ test('the status says why, and a run that a limit stopped says which limit', asy
   const reason = 'S3 request budget exceeded for PUT'
   const stopped = run(LAST, { status: 'stalled', stall_reason: reason, num_ops_total: 0, bytes_up: 0 })
   await open(page, { runs: [stopped], stats: { overall_status: 'stalled', stalled_run_count: 1, last_stall_reason: reason } })
+  await expect(page.locator('dt', { hasText: /^Failed runs$/ })).toBeVisible()   // not "Errors": that could be files
   await expect(page.getByTestId('sync-status-reasons')).toHaveText(/limit of PUT requests in one run.*Request guardrails/)
   await expect(page.getByTestId('sync-runs')).not.toContainText('no operations')
   await mark(page, LAST).click()
@@ -176,7 +178,7 @@ test('the status says why, and a run that a limit stopped says which limit', asy
 test('the vault’s overview says what is wrong now, not what is over', async ({ page }) => {
   const reason = "bucket_stopped: reels isn't the bucket this vault knew"
   const health = (state: string) => ({ overall_status: state, stalled_run_count: state === 'stalled' ? 1 : 0, last_stall_reason: reason, last_error_message: 'It broke last week', error_count_24h: 2 })
-  const sync = page.locator('.panel', { has: page.getByRole('heading', { name: 'Sync health' }) })
+  const sync = page.locator('[data-testid="health-check"][data-check="sync"]')
   await open(page, { stats: health('stalled') })
   await page.goto(`/vaults/${ID}`)
   await expect(sync).toContainText("reels isn't the bucket this vault knew")

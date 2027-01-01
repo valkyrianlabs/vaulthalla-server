@@ -92,6 +92,10 @@ static const auto descriptionOpt = Optional::ManyToOne("description", "Descripti
                                                        "description")
                                        .withGen("description", contract::gen::pattern("vault {a}{a}{a}{a}{a}"));
 
+static const auto renameOpt = Optional::ManyToOne("name", "New name of the vault. Its slug, its folder under the mount and its ID stay as they are.",
+                                                  {"name"}, "name")
+                                  .withGen("name", contract::gen::pattern("vault-{a}{a}{a}{a}{a}{a}{a}{a}"));
+
 static const auto quotaOpt = Optional::Multi(
     "quota", "Storage quota (e.g. 10GB, 500MB). Use 'unlimited' to remove quota.", {"quota", "q"},
     {"size", "unlimited"})
@@ -304,12 +308,13 @@ static std::shared_ptr<CommandUsage> update(const std::weak_ptr<CommandUsage>& p
     cmd->effect = CommandEffect::Write;
     cmd->description = "Update properties of an existing vault.";
     cmd->positionals = {vaultPos};
-    cmd->optional = {descriptionOpt, quotaOpt, intervalOpt, owner};
+    cmd->optional = {renameOpt, descriptionOpt, quotaOpt, intervalOpt, owner};
     cmd->optional_flags = {interactiveFlag};
     cmd->groups = {localVaultChangeOpts, s3VaultChangeOpts};
     cmd->examples = {
         {"vh vault update 42 --desc \"Updated Description\" --quota 20GB",
          "Update the description and quota of the vault with ID 42."},
+        {"vh vault update myvault --name archive", "Rename the vault 'myvault' to 'archive'."},
         {"vh vault update myvault --owner alice --api-key newkey --bucket newbucket --sync-strategy mirror "
          "--on-sync-conflict keep_remote",
          "Update multiple properties of the vault named 'myvault' owned by 'alice'."},

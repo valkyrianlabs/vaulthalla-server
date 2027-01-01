@@ -484,6 +484,23 @@ json Viewer::missing(const Page& page) const {
     return toJson(out);
 }
 
+void restoreCutShort() {
+    for (const auto& run : db::query::sync::Event::cutShort()) {
+        Snapshot pass;
+        pass.remote = run.remote;
+        pass.run_uuid = run.run_uuid;
+        pass.trigger = run.trigger;
+        pass.started_at = run.started_at;
+        pass.ended_at = run.ended_at;
+        pass.status = "cancelled";
+        pass.reason = run.reason;
+        pass.total = {.files = run.files_planned, .bytes = run.bytes_planned};
+        pass.done = {.files = run.files, .bytes = run.bytes};
+        pass.moved = run.bytes;
+        live::registry()->restore(std::move(pass));
+    }
+}
+
 std::vector<uint32_t> followable(const Actor& actor) {
     std::vector<uint32_t> out;
     const auto& manager = runtime::Deps::get().storageManager;

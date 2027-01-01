@@ -23,6 +23,7 @@ struct Hold {
     uint32_t vault_id{};
     Mode mode{Mode::None};
     std::string_view why;
+    HeldBack back{};
 };
 
 struct Held {
@@ -97,11 +98,24 @@ void follow(const vault::model::RemoteRef remote, const vault::model::RemoteStat
     if (remote.id == 0) return;   // not stored yet
     auto& h = remote_access_detail::held();
     std::unique_lock lock(h.mutex);
-    if (state == RemoteState::Paused)
-        h.holds[remote.id] = {.vault_id = remote.vault_id, .mode = Mode::None, .why = "paused"};
-    else if (state == RemoteState::Removing)
-        h.holds[remote.id] = {.vault_id = remote.vault_id, .mode = Mode::ReadOnly, .why = "being removed"};
-    else h.holds.erase(remote.id);
+    if (state != RemoteState::Paused && state != RemoteState::Removing) {
+        h.holds.erase(remote.id);
+        return;
+    }
+    const bool paused = state == RemoteState::Paused;
+    const auto cause = paused ? Cause::Paused : Cause::Removing;
+    // An engine built meanwhile says the same again: it holds since the first time.
+    const auto known = h.holds.find(remote.id);
+    const auto since = known != h.holds.end() && known->second.back.cause == cause ? known->second.back.since : std::time(nullptr);
+    h.holds[remote.id] = {.vault_id = remote.vault_id, .mode = paused ? Mode::None : Mode::ReadOnly,
+                          .why = paused ? "paused" : "being removed", .back = {.cause = cause, .since = since}};
+}
+
+std::optional<HeldBack> heldBack(const vault::model::RemoteRef remote) noexcept {
+    auto& h = remote_access_detail::held();
+    std::shared_lock lock(h.mutex);
+    const auto it = h.holds.find(remote.id);
+    return it == h.holds.end() ? std::nullopt : std::make_optional(it->second.back);
 }
 
 void hold(const vault::model::RemoteRef remote) {
@@ -122,7 +136,8 @@ void close(const vault::model::RemoteRef remote) noexcept {
     std::unique_lock lock(h.mutex);
     h.states.erase(remote.id);
     h.ahead.erase(remote.id);
-    h.holds[remote.id] = {.vault_id = remote.vault_id, .mode = Mode::None, .why = "removed"};
+    h.holds[remote.id] = {.vault_id = remote.vault_id, .mode = Mode::None, .why = "removed",
+                          .back = {.cause = Cause::Removed, .since = std::time(nullptr)}};
 }
 
 void refresh(const vault::model::RemoteRef remote) {

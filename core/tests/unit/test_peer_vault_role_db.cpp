@@ -65,6 +65,9 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <tuple>
+#include <utility>
+#include <variant>
 #include <vector>
 
 namespace vh::test_peer_vault_role_db {
@@ -251,6 +254,39 @@ TEST_F(PeerVaultRoleDb, APerVaultRoleBeatsTheLinkDefaultNoAccessWinsAndNeitherMe
     (void)ops::peer_policy::set(super, std::to_string(p.id), std::nullopt);
     EXPECT_EQ(PeerVault::role(p.id, v).source, Source::None);
     EXPECT_FALSE(peerMay(p, v, Action::Read));
+}
+
+// What it is already is neither written nor recorded; a first "none" for an account is a change, as it takes its rights.
+TEST_F(PeerVaultRoleDb, SettingWhatIsSetLeavesNoEvent) {
+    const auto p = newPeer();
+    const auto ref = std::to_string(p.id);
+    const auto v = vaultFor(plainOwner);
+    (void)mirror::MirrorVaults::startCore(v, p.id);
+    const auto recorded = [&](const std::string& action) {
+        EXPECT_TRUE(audit::Trail::instance()->flushNow());
+        return db::Transactions::exec("peer policy events", [&](pqxx::work& txn) {
+            return txn.exec("SELECT count(*) FROM audit_event WHERE action = $1 AND details::jsonb->>'peer' = $2", pqxx::params{action, ref})
+                .one_field().as<int>();
+        });
+    };
+    const std::optional<ops::roles::Ref> reader{std::string("reader")}, editor{std::string("editor")};
+    int events = 0;
+    for (const auto& [role, changes] : std::vector<std::pair<std::optional<ops::roles::Ref>, bool>>{
+             {std::nullopt, false}, {reader, true}, {reader, false}, {editor, true}, {std::nullopt, true}, {std::nullopt, false}}) {
+        const auto set = ops::peer_policy::set(super, ref, role);
+        EXPECT_EQ(set.role ? set.role->name : "", role ? std::get<std::string>(*role) : "");
+        EXPECT_EQ(recorded("peer.policy.set"), events += changes);
+    }
+
+    constexpr uint32_t account = 4711;
+    constexpr std::time_t created = 1'760'000'000;
+    events = 0;
+    for (const auto& [role, at, changes] : std::vector<std::tuple<std::optional<ops::roles::Ref>, std::time_t, bool>>{
+             {std::nullopt, created, true}, {std::nullopt, created, false}, {reader, created, true}, {reader, created, false},
+             {reader, created + 1, true}, {std::nullopt, created + 1, true}, {std::nullopt, created, true}}) {
+        ops::peer_policy::setAccountRole(super, ref, v, account, at, role);
+        EXPECT_EQ(recorded("peer.policy.account.set"), events += changes);
+    }
 }
 
 TEST_F(PeerVaultRoleDb, TheDefaultAppliesOnlyToVaultsMirroredOverThatLink) {

@@ -9,13 +9,16 @@ import type { Entry } from '@/components/shell/palette/search'
 import { useLockboxSignal, LOCKBOX_USE } from '@/features/lockboxes/access'
 import { NAME } from '@/features/packages/name'
 import { sharingPolicyFrom } from '@/features/shares/policy'
+import { useHealthEntries } from '@/components/shell/palette/health'
 import type { Found } from '@/features/settings/search'
+import { opens } from '@/features/vaults/reach'
 import { useServerPolicy } from '@/lib/serverPolicy'
 import { meets, STATS_VIEW, type Requirement } from '@/lib/permissions'
 import { useWs } from '@/lib/query'
 import { logout, useSession } from '@/lib/session'
 import {
   ChartLineIcon,
+  DatabaseIcon,
   HistoryIcon,
   FolderIcon,
   GaugeHighIcon,
@@ -51,7 +54,6 @@ interface Known extends Item {
 }
 
 const SUPER: Requirement = { superAdmin: true }
-const VAULT_VIEW = ['admin.vaults.self.view', 'admin.vaults.user.view', 'admin.vaults.admin.view']
 
 // Pages that have no entry of their own in the sidebar.
 const page = (href: string, label: string, hint: string, icon: Icon, words: string, requires?: Requirement): Known => ({
@@ -61,7 +63,8 @@ const SUBPAGES: Known[] = [
   page('/account', 'Your account', '', UserIcon, 'profile password email passkey security sessions sign-in'),
   page('/health/storage', 'Storage', 'Health', HardDriveIcon, 'disk space used', STATS_VIEW),
   page('/health/filesystem', 'Filesystem', 'Health', HardDriveIcon, 'fuse mount', STATS_VIEW),
-  page('/health/runtime', 'Runtime', 'Health', GaugeHighIcon, 'threads memory database', STATS_VIEW),
+  page('/health/runtime', 'Runtime', 'Health', GaugeHighIcon, 'threads memory services sessions', STATS_VIEW),
+  page('/health/database', 'Database', 'Health', DatabaseIcon, 'postgres connections cache slow queries tables', STATS_VIEW),
   page('/health/activity', 'Activity', 'Health', ChartLineIcon, 'events operations', STATS_VIEW),
   page('/devices/all', 'All devices', 'Devices', LinkIcon, 'everyone paired', SUPER),
   page('/linked-servers/mirrors', 'Mirrored vaults', 'Linked servers', ServerIcon, 'mirror copy takeover', SUPER),
@@ -95,7 +98,7 @@ export const useEntries = () => {
   const sharing = sharingPolicyFrom(useServerPolicy().data?.policy)
   const superAdmin = meets(user, SUPER)
   const held = { staleTime: 60_000, retry: false }
-  const vaults = useWs('storage.vault.list', null, held).data?.vaults ?? NONE
+  const vaults = useWs('storage.vault.accessible.list', null, held).data?.vaults ?? NONE
   const users = useWs('auth.users.list', null, { ...held, enabled: meets(user, { permission: 'admin.identities.users.view' }) }).data?.users ?? NONE
   const groups = useWs('groups.list', null, { ...held, enabled: meets(user, { permission: 'admin.identities.groups.view' }) }).data?.groups ?? NONE
   const shares = useWs('share.link.list', { limit: 500 }, held).data?.shares ?? NONE
@@ -137,21 +140,22 @@ export const useEntries = () => {
     [user, sharing.enabled, lockbox],
   )
 
+  const health = useHealthEntries(meets(user, STATS_VIEW))
   const things = useMemo<Item[]>(() => {
-    const manages = meets(user, { anyOf: VAULT_VIEW })
     const names = new Map(vaults.map(v => [v.id, v.name]))
     return [
       ...vaults.flatMap((v): Item[] => [
-        { id: `files:${v.id}`, kind: 'vault', label: v.name, hint: 'Files', words: 'browse open vault', icon: FolderIcon, href: `/files/${v.id}`, weight: 7 },
-        ...(manages ?
+        ...(opens(v) ? [{ id: `files:${v.id}`, kind: 'vault' as const, label: v.name, hint: 'Files', words: 'browse open vault', icon: FolderIcon, href: `/files/${v.id}`, weight: 7 }] : []),
+        ...(v.manage ?
           ([
             ['', 'overview', 'usage vault', VaultIcon, 3],
             ['/access', 'access', 'roles people permissions', VaultIcon, -25],
             ['/shares', 'shares', 'links', ShareNodesIcon, -25],
             ['/sync', 'sync and cost', 'conflict interval budget', VaultIcon, -25],
             ['/settings', 'settings', 'name quota trash delete', GearIcon, -24],
+            ['#trends', 'trends', 'chart history stored changes synced', ChartLineIcon, -25],
           ] as const).map(([tab, name, words, icon, weight]): Item => ({
-            id: `vault:${v.id}${tab}`, kind: 'vault', label: [v.name, name].filter(Boolean).join(' '), hint: 'Vault', words, icon, href: `/vaults/${v.id}${tab}`, weight,
+            id: `vault:${v.id}${tab}`, kind: tab === '#trends' ? 'trend' : 'vault', label: [v.name, name].filter(Boolean).join(' '), hint: 'Vault', words, icon, href: `/vaults/${v.id}${tab}`, weight,
           }))
         : []),
       ]),
@@ -161,8 +165,9 @@ export const useEntries = () => {
         id: `share:${s.id}`, kind: 'share', label: s.public_label || s.name || s.root_path, hint: names.get(s.vault_id) ?? '', words: `${s.root_path} link`, icon: ShareNodesIcon, href: `/shares#share-${s.id}`, weight: -5,
       })),
       ...found.map((s): Item => ({ id: `setting:${s.id}`, kind: 'setting', label: s.label, hint: s.where.join(' › '), words: s.words, icon: SlidersIcon, href: s.href, weight: -10 })),
+      ...health,
     ]
-  }, [user, vaults, users, groups, shares, found])
+  }, [vaults, users, groups, shares, found, health])
 
   const recent = useMemo<Item[]>(() => {
     const byHref = new Map(pages.map(p => [p.href, p]))

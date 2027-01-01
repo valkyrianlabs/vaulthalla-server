@@ -121,6 +121,15 @@ TEST_F(VaultParityTest, UpdatesGoThroughTheEngineAndArePatches) {
     const auto engine = runtime::Deps::get().storageManager->getEngine(id);
     ASSERT_TRUE(engine);
     EXPECT_EQ(engine->vault->description, "after");
+
+    // A new name, and not one the owner has already.
+    EXPECT_NE(cli("vault set " + std::to_string(id) + " --name \"\"", superUser).first, 0);
+    ASSERT_EQ(cli("vault create " + name + "_taken --local", superUser).first, 0);
+    EXPECT_NE(cli("vault set " + name + " --name " + name + "_taken", superUser).first, 0);
+    ASSERT_EQ(cli("vault set " + name + " --name " + name + "_new --owner " + superUser->name(), superUser).first, 0);
+    EXPECT_EQ(db::query::vault::Vault::getVault(id)->name, name + "_new");
+    EXPECT_EQ(db::query::vault::Vault::getVault(id)->description, "after");
+    ASSERT_EQ(cli("vault set " + std::to_string(id) + " --name " + name, superUser).first, 0);
     {
         std::shared_lock lock(engine->mutex);
         EXPECT_EQ(engine->sync->interval, std::chrono::minutes(10));

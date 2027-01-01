@@ -77,6 +77,27 @@ void Controller::interruptTask(const unsigned int vaultId) {
     scheduleCv_.notify_one();
 }
 
+void Controller::stopPasses() {
+    {
+        std::scoped_lock lock(scheduleMutex_);
+        closing_ = true;
+        for (const auto& [_, entry] : tasks_) entry.task->interrupt(StopReason::ServerStopped);
+        for (const auto& pass : dispatched_)
+            if (const auto task = pass.lock()) task->interrupt(StopReason::ServerStopped);
+    }
+    scheduleCv_.notify_one();
+}
+
+bool Controller::dispatch(const std::shared_ptr<Local>& task) {
+    {
+        std::scoped_lock lock(scheduleMutex_);
+        if (closing_) return false;
+        std::erase_if(dispatched_, [](const auto& pass) { return pass.expired(); });
+        if (std::ranges::none_of(dispatched_, [&](const auto& pass) { return pass.lock() == task; })) dispatched_.push_back(task);
+    }
+    return ThreadPoolManager::instance().syncPassPool()->submit(task);
+}
+
 std::vector<Controller::Scheduled*> Controller::tasksOf(const unsigned int vaultId) {
     std::vector<Scheduled*> out;
     for (auto& [remote, entry] : tasks_)
@@ -124,7 +145,7 @@ void Controller::runLoop() {
                 continue;
             }
         }
-        ThreadPoolManager::instance().syncPassPool()->submit(task);
+        dispatch(task);
     }
 }
 
@@ -211,7 +232,7 @@ Controller::ScopedResult Controller::runScoped(const unsigned int vaultId, std::
         // The task owns the lease from here: it releases it when it runs, or when it is destroyed unrun (a pool that
         // drops queued work while stopping).
         task->adoptPassLease();
-        ThreadPoolManager::instance().syncPassPool()->submit(task);
+        dispatch(task);   // refused while the server stops: dropped here, as by the pool
     } catch (...) {
         releasePass(vaultId);
         throw;
@@ -329,31 +350,43 @@ void Controller::refreshEngines() {
     if (!manager) return;
 
     std::set<vault::model::RemoteRef> enabled;
+    std::set<unsigned int> loaded, syncing;   // vaults
     for (const auto& engine : manager->getEngines()) {
         if (!engine || !engine->vault) continue;
+        loaded.insert(engine->vault->id);
         {
             std::shared_lock lock(engine->mutex);
             if (!engine->sync || !engine->sync->enabled) continue;
         }
+        syncing.insert(engine->vault->id);
         for (auto& task : createTasks(engine)) {
             const auto ref = task->remoteRef();
             enabled.insert(ref);
             std::scoped_lock lock(scheduleMutex_);
+            if (closing_) return;
             auto& entry = tasks_[ref];
             if (entry.task && entry.task->engine == engine && !entry.task->isInterrupted()) continue;
-            if (entry.task) entry.task->interrupt();
+            if (entry.task) entry.task->interrupt(StopReason::Replaced);
             entry.periodic = scheduledTime(*task);
             entry.task = std::move(task);
             entry.deferChanges = false;
         }
     }
     {
+        const auto gone = [&](const vault::model::RemoteRef ref) {
+            return !loaded.contains(ref.vault_id)    ? StopReason::VaultRemoved
+                   : !syncing.contains(ref.vault_id) ? StopReason::SyncOff
+                                                     : StopReason::BucketRemoved;
+        };
         std::scoped_lock lock(scheduleMutex_);
         std::erase_if(tasks_, [&](const auto& kv) {
             if (enabled.contains(kv.first)) return false;
-            kv.second.task->interrupt();
+            kv.second.task->interrupt(gone(kv.first));
             return true;
         });
+        for (const auto& pass : dispatched_)
+            if (const auto task = pass.lock(); task && task->isRunning())
+                if (const auto ref = task->remoteRef(); !enabled.contains(ref)) task->interrupt(gone(ref));
     }
     scheduleCv_.notify_one();
 }

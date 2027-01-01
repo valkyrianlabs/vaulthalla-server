@@ -23,6 +23,8 @@
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/rbac.hpp"
 #include "protocols/shell/commands/vault.hpp"
+#include "protocols/shell/util/identityTables.hpp"
+#include "protocols/shell/util/lineHelpers.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/handler/rbac/roles/Admin.hpp"
@@ -314,6 +316,29 @@ TEST_F(RoleParityTest, VaultRoleFlagsIncludingShareApply) {
         perms.push_back({{"qualified", p.qualified_name}, {"value", VaultResolver::has(role, p)}});
     (void)protocols::ws::handler::rbac::roles::Vault::add(json{{"name", wsName}, {"permissions", perms}}, ws(superUser));
     EXPECT_EQ(vaultBits(cliName), vaultBits(wsName));
+}
+
+// Under "Direct Vault Roles" stood the admin role's global policies once more.
+TEST_F(RoleParityTest, AnAccountsDirectVaultRolesAreItsOwn) {
+    const auto member = createUser("rp_direct_" + tag(), "unprivileged");
+    const auto shown = [&] { return protocols::shell::userDetails(identities::manager().user(member->id)); };
+    const auto count = [](const std::string& text, const std::string_view what) {
+        std::size_t n = 0;
+        for (auto at = text.find(what); at != std::string::npos; at = text.find(what, at + 1)) ++n;
+        return n;
+    };
+    auto out = shown();
+    EXPECT_NE(out.find("Direct Vault Roles:\n  None\nGroups: 0\n"), std::string::npos) << out;
+    EXPECT_EQ(count(out, "Global Vault Policies:"), 1u) << out;
+
+    const auto vaultId = createVault("rp_vault_" + tag(), superUser->id);
+    const auto roleName = "rp_direct_" + tag();
+    ASSERT_EQ(cli("role vault create " + roleName + " --allow-files-download", superUser).first, 0);
+    ASSERT_EQ(cli("vault role assign " + std::to_string(vaultId) + " " + roleName + " -u " + member->name(), superUser).first, 0);
+    out = shown();
+    EXPECT_NE(out.find("Direct Vault Roles:\n  Vault " + std::to_string(vaultId) + ": " + protocols::shell::snake_case_to_title(roleName) +
+                       "\nGroups: 0\n"), std::string::npos) << out;
+    EXPECT_EQ(count(out, "Global Vault Policies:"), 1u) << out;
 }
 
 TEST_F(RoleParityTest, AssignmentsAndOverridesPersistAndUnassigningNothingFails) {

@@ -10,7 +10,7 @@ import { ShareLinkList } from '@/features/shares/ShareLinks'
 const SharedThrough = dynamic(() => import('@/features/peers/SharedThrough').then(m => m.SharedThrough), { ssr: false })
 
 export function SharesPage() {
-  const vaults = useWs('storage.vault.list', null, { staleTime: 60_000 })
+  const vaults = useWs('storage.vault.accessible.list', null, { staleTime: 60_000 })
   const [vaultId, setVaultId] = useState<number | undefined>(undefined)
   const names = useMemo(() => new Map((vaults.data?.vaults ?? []).map(v => [v.id, v.name])), [vaults.data])
 

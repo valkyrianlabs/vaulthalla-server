@@ -6,7 +6,10 @@ using namespace vh::sync::model;
 using namespace std::chrono;
 
 void ScopedOp::start() { timestamp_begin = system_clock::to_time_t(system_clock::now()); }
-void ScopedOp::stop() { timestamp_end = system_clock::to_time_t(system_clock::now()); }
+void ScopedOp::stop() {
+    timestamp_end = system_clock::to_time_t(system_clock::now());
+    ended.store(true, std::memory_order_release);
+}
 
 void ScopedOp::start(const uint64_t size_bytes) {
     this->size_bytes = size_bytes;

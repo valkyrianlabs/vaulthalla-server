@@ -19,7 +19,7 @@
 // What the sync passes of cloud vaults are doing right now (design/sync/progress.md): the files of the running pass with
 // their own progress, what failed or is being sent again, and how long the rest will take. Memory of this process only:
 // a pass writes here as it goes, whoever shows it reads a snapshot, and neither asks the provider or the database. After
-// a restart the next pass fills it again.
+// a restart it knows of a run that was cut short how far that got (restore()), and the next pass fills it again.
 namespace vh::sync::progress {
 
 using Clock = std::chrono::steady_clock;
@@ -229,6 +229,8 @@ public:
         std::optional<Snapshot> last;
     };
     [[nodiscard]] Read read(RemoteRef remote) const;
+    // The last pass of a run that another process of this server left behind, by its numbers alone. What this process knows stays.
+    void restore(Snapshot ended);
     // Changes whenever read() would answer something else.
     [[nodiscard]] uint64_t revision(RemoteRef remote) const;
 

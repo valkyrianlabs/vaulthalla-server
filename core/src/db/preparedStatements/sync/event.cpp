@@ -219,11 +219,7 @@ void vh::db::Connection::initPreparedSyncEvents() const {
     // ---------------------------------------
     conn_->prepare("sync_event.vaults_failing",
         R"SQL(
-            SELECT v.id, r.error, r.last_at, v.name,
-                   (SELECT count(*) FROM sync_event e
-                    WHERE e.vault_id = v.id AND e.status = 'error'
-                      AND NOT EXISTS (SELECT 1 FROM sync_event ok WHERE ok.vault_id = v.id AND ok.status = 'success'
-                                        AND (ok.timestamp_begin, ok.id) > (e.timestamp_begin, e.id))) AS runs
+            SELECT v.id, r.error, r.last_at, v.name, streak.runs, streak.since
             FROM vault v
             JOIN sync s ON s.vault_id = v.id AND s.enabled
             CROSS JOIN LATERAL (
@@ -239,7 +235,23 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                     LIMIT $1
                 ) last
             ) r
-            WHERE v.is_active AND v.deleted_at IS NULL AND r.runs = $1 AND r.failed = r.runs
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS runs, EXTRACT(EPOCH FROM min(e.timestamp_begin))::bigint AS since FROM sync_event e
+                WHERE e.vault_id = v.id AND e.status = 'error'
+                  AND NOT EXISTS (SELECT 1 FROM sync_event ok WHERE ok.vault_id = v.id AND ok.status = 'success'
+                                    AND (ok.timestamp_begin, ok.id) > (e.timestamp_begin, e.id))
+            ) streak
+            WHERE v.is_active AND v.deleted_at IS NULL AND ($2::integer IS NULL OR v.id = $2) AND r.runs = $1 AND r.failed = r.runs
+            ORDER BY v.id
+        )SQL"
+    );
+
+    conn_->prepare("sync_event.vaults_synced",
+        R"SQL(
+            SELECT v.id FROM vault v
+            JOIN sync s ON s.vault_id = v.id AND s.enabled
+            WHERE v.is_active AND v.deleted_at IS NULL AND ($1::integer IS NULL OR v.id = $1)
+              AND EXISTS (SELECT 1 FROM sync_event e WHERE e.vault_id = v.id AND e.status = 'success')
             ORDER BY v.id
         )SQL"
     );
@@ -249,11 +261,7 @@ void vh::db::Connection::initPreparedSyncEvents() const {
     conn_->prepare("sync_event.buckets_stalling",
         R"SQL(
             SELECT v.id, v.name, CASE WHEN b.several THEN b.name ELSE '' END, COALESCE(r.reason, ''), r.last_at,
-                   (SELECT count(*) FROM sync_event e
-                    WHERE e.vault_id = v.id AND e.remote_id IS NOT DISTINCT FROM b.id AND e.status = 'stalled'
-                      AND NOT EXISTS (SELECT 1 FROM sync_event o WHERE o.vault_id = v.id AND o.remote_id IS NOT DISTINCT FROM b.id
-                                        AND o.status IN ('success', 'error')
-                                        AND (o.timestamp_begin, o.id) > (e.timestamp_begin, e.id))) AS runs
+                   streak.runs, streak.since
             FROM vault v
             JOIN sync s ON s.vault_id = v.id AND s.enabled
             CROSS JOIN LATERAL (
@@ -273,7 +281,14 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                     LIMIT $1
                 ) last
             ) r
-            WHERE v.is_active AND v.deleted_at IS NULL AND b.state IN ('active', 'filling') AND r.runs = $1 AND r.stalled = r.runs
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS runs, EXTRACT(EPOCH FROM min(e.timestamp_begin))::bigint AS since FROM sync_event e
+                WHERE e.vault_id = v.id AND e.remote_id IS NOT DISTINCT FROM b.id AND e.status = 'stalled'
+                  AND NOT EXISTS (SELECT 1 FROM sync_event o WHERE o.vault_id = v.id AND o.remote_id IS NOT DISTINCT FROM b.id
+                                    AND o.status IN ('success', 'error')
+                                    AND (o.timestamp_begin, o.id) > (e.timestamp_begin, e.id))
+            ) streak
+            WHERE v.is_active AND v.deleted_at IS NULL AND ($2::integer IS NULL OR v.id = $2) AND b.state IN ('active', 'filling') AND r.runs = $1 AND r.stalled = r.runs
             ORDER BY v.id, b.id
         )SQL"
     );
@@ -304,12 +319,18 @@ void vh::db::Connection::initPreparedSyncEvents() const {
     );
 
     // ---------------------------------------
-    // TOUCH HEARTBEAT
+    // TOUCH HEARTBEAT, with what the run did so far: one the server's stop cuts short keeps it
     // ---------------------------------------
     conn_->prepare("sync_event.touch_heartbeat",
                    R"SQL(
             UPDATE sync_event
-            SET heartbeat_at = COALESCE($3, CURRENT_TIMESTAMP)
+            SET heartbeat_at   = COALESCE($3, CURRENT_TIMESTAMP),
+                num_ops_total  = $4::bigint,
+                num_failed_ops = $5::bigint,
+                bytes_up       = $6::bigint,
+                bytes_down     = $7::bigint,
+                files_planned  = $8::bigint,
+                bytes_planned  = $9::bigint
             WHERE vault_id = $1
               AND run_uuid = $2
             RETURNING id;

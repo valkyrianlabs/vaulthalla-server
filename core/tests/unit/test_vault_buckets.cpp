@@ -432,8 +432,8 @@ TEST_F(VaultBucketsTest, APauseDuringAPassStopsItAndAFillingBucketStaysFilling) 
     (*task)();
     ASSERT_EQ(remote.state(), RemoteState::Paused);
     ASSERT_TRUE(task->event);
-    EXPECT_EQ(task->event->status, sync::model::Event::Status::STALLED) << task->event->error_message;
-    EXPECT_NE(task->event->stall_reason.find("paused"), std::string::npos) << task->event->stall_reason;
+    EXPECT_EQ(task->event->status, sync::model::Event::Status::CANCELLED) << task->event->error_message;
+    EXPECT_EQ(task->event->stall_reason, "The bucket was paused.");
     EXPECT_FALSE(f.b->current(keyOf(f, "/a.txt")));
     EXPECT_FALSE(db::query::vault::Remote::finishFilling(remote.ref())) << "a pass that ends late doesn't resume it";
 

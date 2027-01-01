@@ -5,7 +5,7 @@
 // else: without WebGL (or with one that isn't on a graphics card) the picture is simply still.
 //
 // What keeps it cheap: a canvas no larger than the art and never finer than one pixel per CSS pixel, at most 30 pictures a second,
-// and none at all while the page scrolls, while the tab is hidden, once the header has folded, for a server that doesn't answer or
+// and none at all while the page scrolls, while the tab is hidden or the window isn't the one in use, once the header has folded, for a server that doesn't answer or
 // when motion is reduced (then it draws one).
 
 import { useEffect, useRef } from 'react'
@@ -80,7 +80,9 @@ const start = (host: HTMLElement, src: string, first: Light): Gate | null => {
     now.awake += ((light.still ? 0 : 1) - now.awake) * share
   }
   const folded = () => Number(host.closest<HTMLElement>('header')?.style.getPropertyValue('--p') ?? 0) >= 1
-  const may = () => ready && !lost && !document.hidden && !motion.matches && !light.still && resting === undefined && !folded()
+  // A window beside the one somebody works in is visible, and nobody looks at its header.
+  const seen = () => !document.hidden && document.hasFocus()
+  const may = () => ready && !lost && seen() && !motion.matches && !light.still && resting === undefined && !folded()
   const tick = (moment: number) => {
     frame = 0
     if (!may()) return halt()
@@ -136,10 +138,12 @@ const start = (host: HTMLElement, src: string, first: Light): Gate | null => {
     canvas.remove()
     delete host.dataset.living
   }
-  const onVisible = () => (document.hidden ? halt() : follow())
+  const onSeen = () => (seen() ? follow() : halt())
   canvas.addEventListener('webglcontextlost', onLost)
   window.addEventListener('scroll', onScroll, { passive: true })
-  document.addEventListener('visibilitychange', onVisible)
+  document.addEventListener('visibilitychange', onSeen)
+  window.addEventListener('blur', onSeen)
+  window.addEventListener('focus', onSeen)
   motion.addEventListener('change', follow)
 
   const image = new Image()
@@ -180,7 +184,9 @@ const start = (host: HTMLElement, src: string, first: Light): Gate | null => {
       resized.disconnect()
       canvas.removeEventListener('webglcontextlost', onLost)
       window.removeEventListener('scroll', onScroll)
-      document.removeEventListener('visibilitychange', onVisible)
+      document.removeEventListener('visibilitychange', onSeen)
+      window.removeEventListener('blur', onSeen)
+      window.removeEventListener('focus', onSeen)
       motion.removeEventListener('change', follow)
       gl.getExtension('WEBGL_lose_context')?.loseContext()
       canvas.remove()

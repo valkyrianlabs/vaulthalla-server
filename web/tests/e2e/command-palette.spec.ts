@@ -149,3 +149,46 @@ test('a user who may only invite is offered just that', async ({ page }) => {
   await expect(palette(page).getByText('Invite a user', { exact: true })).toBeVisible()
   await expect(palette(page).getByText('New vault', { exact: true })).toHaveCount(0)
 })
+
+// --- an account with only a role on somebody else's vault
+
+const unlocked = { required: false, by: null, allow_s3: false, allow_shares: false, verified: false, expires_in: null }
+const reachable = (id: number, name: string, over = {}) => ({ ...vault(id, name), owner_id: 8, owner: 'hannah', browse: true, manage: false, via: ['vault_role'], vault_uid: null, identity_check: unlocked, ...over })
+
+test('an account with only a role on a vault of somebody else finds it in Files, Gifts, Shares and here', async ({ page }) => {
+  const sent = await scriptWs(
+    page,
+    c => /^(storage\.vault\.|fs\.dir\.list|share\.link\.list|settings\.policy\.get)/.test(c),
+    (frame: Frame) =>
+      ({
+        'storage.vault.list': { data: { vaults: [] } },
+        // The last is this account's own, without a role that opens it.
+        'storage.vault.accessible.list': { data: { vaults: [reachable(5, 'Family'), reachable(6, 'Studio'), reachable(8, 'Closed', { browse: false, via: ['owner'] })] } },
+        'fs.dir.list': { data: { vault: 'Family', path: '/', entry: null, files: [] } },
+        'share.link.list': { data: { shares: [] } },
+      })[frame.command],
+    { superAdmin: [] },
+  )
+  await page.goto('/files')
+  await expect(page).toHaveURL(/\/files\/5$/)
+  await page.locator('button[aria-haspopup=menu]').filter({ hasText: 'Family' }).click()
+  await expect(page.getByRole('menuitem')).toHaveText(['Family', 'Studio'])
+  await page.getByRole('menuitem', { name: 'Studio' }).click()
+  await expect(page).toHaveURL(/\/files\/6$/)
+  expect(sent.some(f => f.command === 'fs.dir.list' && f.payload?.vault_id === 6)).toBe(true)
+  // Nothing here to administer, so that list isn't asked for.
+  expect(sent.some(f => f.command === 'storage.vault.list')).toBe(false)
+
+  await open(page)
+  await page.keyboard.type('family')
+  await expect(palette(page).getByRole('option', { name: /Family.*Files/ })).toBeVisible()
+  await expect(palette(page).getByRole('option', { name: /Family settings/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await page.goto('/shares')
+  await expect(page.getByLabel('Filter by vault').locator('option')).toHaveText(['All vaults', 'Family', 'Studio', 'Closed'])
+  await page.goto('/gifts/new')
+  // Only those it can open, and a list's options are never "visible".
+  await expect(page.locator('main option')).toHaveText(['Family', 'Studio'])
+  await expect(page.getByText('There is no vault you can open')).toHaveCount(0)
+})

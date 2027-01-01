@@ -33,6 +33,7 @@ CommandResult handle_vault_update(const CommandCall& call) {
 
     ops::vaults::Update req{.id = vault->id};
     try {
+        req.name = optVal(call, usage->resolveOptional("name")->option_tokens);
         req.description = optVal(call, usage->resolveOptional("description")->option_tokens);
         req.quota = quotaFromOption(call);
         // --owner names the owner a vault *name* is looked up under (so it matches and changes nothing); with an id

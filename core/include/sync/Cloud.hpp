@@ -138,10 +138,13 @@ namespace vh::sync {
         // What this pass shows of itself (sync/Progress.hpp).
         progress::Pass live;
 
-        // A long upload keeps the event's heartbeat going for as long as bytes move; without one the pass looks stuck. And
-        // what is finished by then is recorded, when files wait for that to leave this server's disk.
+        // A long upload keeps the event's heartbeat going for as long as bytes move; without one the pass looks stuck. With it goes
+        // what the pass did so far, so many small files beat as well. And what is finished by then is recorded, when files wait
+        // for that to leave this server's disk.
         void whileWaiting() override;
-        void betweenOperations() override { recordFinished(); }
+        void betweenOperations() override;
+        static constexpr std::chrono::seconds kBeat{10};
+        static void setBeatForTesting(std::optional<std::chrono::milliseconds> after);
         // How long into the uploads that first happens, and then each time twice as long after the last, up to an hour.
         static constexpr std::chrono::minutes kFirstRecording{5};
         static void setFirstRecordingForTesting(std::optional<std::chrono::milliseconds> after);
@@ -152,10 +155,10 @@ namespace vh::sync {
         std::unordered_map<const fs::model::File *, std::size_t> shownFiles_;   // of the plan, by the file they move
         void showPlan(const std::vector<model::Action> &plan);
         [[nodiscard]] progress::Pass::Transfer shown(const fs::model::File &file) const;
-        void showEnd(bool stopped) const;
-        bool stopped_ = false;   // the remote was paused or taken away while the pass ran
+        void showEnd() const;
+        void beat(std::chrono::milliseconds after);   // unless one was tried that short a time ago
         uint64_t relayedBytes_{};   // fetched from other buckets by this pass
-        std::optional<std::chrono::steady_clock::time_point> lastBeat_{};   // tried by whileWaiting()
+        std::optional<std::chrono::steady_clock::time_point> lastBeat_{};   // tried by beat()
 
         // The uploads of this pass that are through, told by their tasks, and those of them whose index rows are written and
         // published before the pass ends (recordFinished()): it may go on for hours, and until then no file it sent may be

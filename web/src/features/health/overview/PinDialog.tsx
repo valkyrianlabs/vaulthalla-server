@@ -6,7 +6,7 @@ import { Checkbox } from '@/components/ui/Choice'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Input } from '@/components/ui/Field'
 import { formatUnit } from '@/features/health/units'
-import { DaySparkline } from '@/features/health/overview/CheckRows'
+import { DaySparkline } from '@/features/health/overview/CheckLine'
 import { readingOf, type DayTrends } from '@/features/health/trends/series'
 
 // Loaded with next/dynamic and mounted only while open. A choice is saved as it is made.

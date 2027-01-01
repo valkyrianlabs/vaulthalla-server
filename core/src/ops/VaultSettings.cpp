@@ -82,14 +82,17 @@ constexpr auto kNoSettings = std::to_array<std::string_view>({
     "vault_remote.bucket_probe", "vault_remote.listed_at", "vault_remote.stopped_at", "vault_remote.unsent_files",
     "vault_remote.unsent_bytes", "vault_remote.unsent_at"});
 
-// Somebody's words on one line of a log, and not a page of them.
+// Somebody's words on one line of a log, and not a page of them. Their own quotes have a backslash, so that where they end is plain.
 std::string quotedText(const std::string& text) {
     constexpr std::size_t kMost = 120;
     auto end = std::min(text.size(), kMost);
     while (end < text.size() && end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;   // not inside a character
-    std::string out = "'" + text.substr(0, end) + (end < text.size() ? "…'" : "'");
-    std::ranges::replace_if(out, [](const unsigned char c) { return c < 0x20 || c == 0x7F; }, ' ');
-    return out;
+    std::string out = "'";
+    for (const char c : text.substr(0, end)) {
+        if (c == '\'' || c == '\\') out += '\\';
+        out += static_cast<unsigned char>(c) < 0x20 || c == 0x7F ? ' ' : c;
+    }
+    return out + (end < text.size() ? "…'" : "'");
 }
 
 std::string accountName(const uint32_t id) {

@@ -108,7 +108,7 @@ Writes never block a request. Events go into an in-memory queue that a backgroun
 
 ## Review And Verify
 
-Reading the trail needs the **view audits** admin permission (`admin.audits.view`). Super admins have it. Every view, verification and export is itself recorded.
+Reading the trail needs the **view audits** admin permission (`admin.audits.view`). Super admins have it. Every view, verification and export is itself recorded. The Health pages and `vh health events`, which show changed settings among other events, leave none.
 
 :::tabs{default="console"}
 

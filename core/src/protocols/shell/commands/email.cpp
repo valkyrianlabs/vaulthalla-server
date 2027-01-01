@@ -209,6 +209,7 @@ CommandResult handleProviderResendSet(const CommandCall& call) {
     validatePositionals(call, usage);
 
     try {
+        secret_input::refuseValue(call, "api-key", kResendKey, kResendSet);
         secret_input::require(call, kResendKey, kResendSet);
         if (auto err = confirmOverwrite(call, ::vh::email::providers::ResendProvider::kApiKeySecret, "A Resend API key")) return *err;
         ops::config::setEmailSecrets(call.user, {.resend_api_key = secret_input::ask(call, kResendKey, "Resend API key:", kResendSet)});
@@ -219,6 +220,7 @@ CommandResult handleProviderResendSet(const CommandCall& call) {
 }
 
 constexpr auto* kSesSet = "email provider ses set";
+constexpr auto* kSesAccessKey = "email provider ses set --access --secret";
 
 CommandResult handleProviderSesSet(const CommandCall& call) {
     if (auto denied = requireSuperAdmin(call, "email.ses"); denied.exit_code != 0) return denied;
@@ -230,6 +232,8 @@ CommandResult handleProviderSesSet(const CommandCall& call) {
     if (region) cfg.email.ses.region = *region;
     std::optional<aws::RolesAnywhere> rolesAnywhere;
     try {
+        secret_input::refuseValue(call, "access", "the SES access key ID", kSesAccessKey);
+        secret_input::refuseValue(call, "secret", "the SES secret access key", kSesAccessKey);
         rolesAnywhere = rolesAnywhereFromOptions(call, cfg.email.ses.roles_anywhere);
     } catch (const ops::Error& e) {
         return invalid("email provider ses set: " + std::string(e.what()));
