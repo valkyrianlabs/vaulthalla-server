@@ -218,6 +218,16 @@
   `health`, `vaults`, `access`, `account`, `credentials`, `cost`, `gateway`, `notifications`, `settings`, `auth`,
   `syncConflicts`, `recovery`, `devices`, `peers`, `mirrors`.
 
+### Narrow windows and fingers
+
+- Below 1024 pixels the page is at most about 480 wide beside the rail (768) or 360 without it (390), so a layout in columns starts at
+  `lg:`, not `md:`. `hideBelow` in `DataTable` looks at the window; the table itself folds by the room it has.
+- `globals.css` ends with the rules for both, so that no page pays for them in script: with a coarse pointer every `press` button, menu
+  entry, field and icon button is at least 40 pixels (fields 16 px text, or iOS zooms); below `lg` a `truncate` in `main` wraps, except
+  in rows of a fixed height (`role=option`, `role=tree`), badges and menu buttons; and `main` gets room under it while a toast stands.
+- `tests/e2e/narrow.spec.ts` opens every page at 390 and 768 and fails on overflow, cut-off text and controls that are covered or out of
+  reach. A new page goes into its `PAGES`, with its answers in `fixtures/narrow.json`.
+
 ## Server-owned ws contract
 
 - The daemon's usage module (`core/usage`: `WsCommandUsage` book, operation catalog) defines the ws commands;

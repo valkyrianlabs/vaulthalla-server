@@ -55,3 +55,17 @@ test('the limit for pictures has a name, says what it is, and applies at once', 
   assert.deepEqual(field?.type, { kind: 'int', unit: 'pixels', min: 1_000_000, max: 1_000_000_000 })
   assert.equal(needsRestart('preview.max_render_pixels'), false)
 })
+
+test('every nested preview setting has a name and an explanation, and says when it waits for a restart', () => {
+  const groups = SECTIONS.find(s => s.key === 'preview')?.groups ?? []
+  const keys = groups.flatMap(g => g.fields.map(f => `preview.${g.key}.${f.key}`))
+  // Config.hpp's PreviewMediaConfig, PreviewDeriveConfig and PreviewTextConfig, without helper_dir, which the server takes from config.yaml only.
+  assert.deepEqual(keys.sort(), [
+    'preview.derive.failure_ttl_hours', 'preview.derive.max_concurrency', 'preview.derive.max_cpu_seconds', 'preview.derive.max_output_bytes',
+    'preview.derive.max_queue', 'preview.derive.max_ram_bytes', 'preview.derive.wall_timeout_seconds',
+    'preview.media.hwaccel', 'preview.media.integrity', 'preview.media.remote', 'preview.media.transcode', 'preview.text.max_edit_bytes',
+  ])
+  for (const f of groups.flatMap(g => g.fields)) assert.ok(f.hint, f.key)
+  // waitsForRestart in core/src/ops/Config.cpp.
+  assert.deepEqual(keys.filter(needsRestart), ['preview.derive.failure_ttl_hours', 'preview.derive.max_concurrency', 'preview.media.integrity', 'preview.media.remote'])
+})

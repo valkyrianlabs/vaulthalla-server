@@ -33,6 +33,7 @@ const ALL_ADMIN = [
   ...['self', 'user', 'admin'].flatMap(who => ['view', 'create', 'edit', 'remove'].flatMap(what => [`admin.vaults.${who}.${what}`, `admin.keys.api.${who}.${what}`])),
   ...['users', 'groups'].flatMap(what => ['view', 'add', 'edit', 'delete'].map(act => `admin.identities.${what}.${act}`)),
   'admin.roles.admin.view', 'admin.roles.admin.add', 'admin.roles.vault.view', 'admin.roles.vault.add', 'admin.stats.view', 'admin.audits.view', 'admin.s3_gateway.view',
+  'admin.lockbox.use', 'admin.lockbox.manage_all', 'admin.upstream.view',
 ]
 
 // `role`: a super admin ('all': one with every permission the console asks for), a plain user, or a user whose admin

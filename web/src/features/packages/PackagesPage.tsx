@@ -105,7 +105,7 @@ export const PackagesPage = () => {
                   sortValue: p => p.state,
                   cell: p => (
                     <span className="block">
-                      <span className="inline-flex items-center gap-2 max-sm:flex-col max-sm:items-start max-sm:gap-1">
+                      <span className="inline-flex items-center gap-2 max-lg:flex-col max-lg:items-start max-lg:gap-1">
                         <Badge tone={STATE[p.state].tone} dot>
                           {STATE[p.state].label}
                         </Badge>
@@ -122,7 +122,7 @@ export const PackagesPage = () => {
                         ) : null}
                       </span>
                       {sinceText(p) ? (
-                        <span className={cn('mt-1 block text-xs max-sm:max-w-24 sm:whitespace-nowrap', p.missing ? 'text-warn' : 'text-fg-subtle')} title="Files, since it was wrapped">
+                        <span className={cn('mt-1 block text-xs max-lg:max-w-24 lg:whitespace-nowrap', p.missing ? 'text-warn' : 'text-fg-subtle')} title="Files, since it was wrapped">
                           {sinceText(p)}
                         </span>
                       ) : null}

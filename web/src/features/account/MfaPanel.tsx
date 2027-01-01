@@ -196,8 +196,8 @@ const FactorRow = ({ factor, onChanged }: { factor: MfaFactor; onChanged: () => 
             </Button>
           </form>
         ) : (
-          <div className="flex items-center gap-2">
-            <span className="truncate font-medium text-fg">{factor.label}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="min-w-0 truncate font-medium text-fg">{factor.label}</span>
             {factor.suspended ? <Badge tone="danger">Suspended</Badge> : null}
             {factor.allowed === false ? <Badge tone="danger">Not allowed by the server’s policy</Badge> : null}
             {factor.created_during_recovery ? <Badge>Added during recovery</Badge> : null}

@@ -1,0 +1,5 @@
+- Fix: console: every page fits 390 and 768 pixels, without cut-off names, and controls are at least 40 pixels high where the pointer is a finger
+- Fix: console: /files uses its compact rows up to 1024 pixels; /audit shows the event and its outcome in narrow rows
+- Fix: console: the "Wrap it up" button of a gift, the recipients of operator email and the progress of syncs fit a narrow window
+- Fix: console: a page can be scrolled past a toast, and the sidebar's marker follows a window that grows
+- Fix: console: preview.media.*, preview.derive.* and preview.text.* have names and descriptions in Settings
