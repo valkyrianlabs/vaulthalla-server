@@ -4,6 +4,7 @@
 import type { WsModels } from '@/util/generated/wsContract'
 import type { Tone } from '../../../lib/tone.ts'
 import { formatBytes, formatDate, formatInt, formatRelative, formatTime } from '../../../lib/format.ts'
+import { plainError } from '../../../lib/plainError.ts'
 
 export type VaultProgress = WsModels['SyncVaultProgress']
 export type RemoteProgress = WsModels['SyncRemoteProgress']
@@ -48,7 +49,9 @@ export const overviewText = (vaults: VaultProgress[]): string => {
   const rounds = vaultRounds(vaults)
   const running = new Set(rounds.filter(r => r.pass === r.remote.running).map(r => r.vault.vault_id)).size
   if (running) return running === 1 ? 'One vault is syncing.' : `${formatInt(running)} vaults are syncing.`
-  return rounds.length ? 'Some files could not be sent. They go again in the next round.' : 'Nothing is being sent right now.'
+  if (rounds.length) return 'Some files could not be sent. They go again in the next round.'
+  const failed = vaults.filter(v => v.remotes.some(lastFailure)).length
+  return failed ? `The last round of ${failed === 1 ? 'one vault' : `${formatInt(failed)} vaults`} failed.` : 'Nothing is being sent right now.'
 }
 
 // ---- a running round -----------------------------------------------------------------------------------------------------
@@ -197,6 +200,13 @@ export const evidence = (copy: RemoteParity, now = Date.now()): string[] => {
 
 export const lastFullSync = (copy: RemoteParity, now = Date.now()) =>
   copy.last_success_at === null ? 'No full sync yet' : `Last full sync ${formatRelative(copy.last_success_at, '', now)}`
+
+// Why the last round failed as a whole. One that left files behind tells them by name (vaultRounds).
+export const lastFailure = (remote: RemoteProgress | undefined): string | null => {
+  const last = remote?.last
+  if (!last || showsRound(remote.running) || last.status !== 'error' || last.failed.files) return null
+  return last.reason ? `The last round failed: ${plainError(last.reason)}` : 'The last round failed.'
+}
 
 // What somebody else did in the bucket, and what became of it.
 export const undone = (copy: RemoteParity): string | null => {

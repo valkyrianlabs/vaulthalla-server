@@ -46,3 +46,11 @@ test('counts by state, and the run in the address', () => {
   assert.equal(runIn(new URLSearchParams('run=12')), 12)
   for (const bad of ['', 'run=', 'run=0', 'run=-1', 'run=1e9', 'run=x']) assert.equal(runIn(new URLSearchParams(bad)), null)
 })
+
+test('a run stopped by a limit of requests says which, where it is set, and not that it did nothing', () => {
+  const stopped = run({ status: 'stalled', stall_reason: 'S3 request budget exceeded for PUT' })
+  assert.equal(reasonOf(stopped), 'It reached this vault’s limit of PUT requests in one run. The limits are under Request guardrails.')
+  assert.equal(amountText(stopped), '')
+  assert.equal(amountText(run({ status: 'stalled', num_ops_total: 2 })), '2 operations')
+  assert.equal(reasonOf(run({ stall_reason: 'S3 price budget exceeded for run' })), 'S3 price budget exceeded for run')
+})

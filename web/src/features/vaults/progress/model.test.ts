@@ -7,6 +7,7 @@ import {
   filePercent,
   heldBar,
   heldPercent,
+  lastFailure,
   nextText,
   overviewText,
   retryText,
@@ -258,4 +259,16 @@ test('rounds of several vaults: running first, then what a last round left behin
   assert.equal(overviewText(vaults), 'One vault is syncing.')
   assert.equal(overviewText([vaults[0]]), 'Some files could not be sent. They go again in the next round.')
   assert.equal(overviewText([vault(3, 'films', remote())]), 'Nothing is being sent right now.')
+})
+
+test('a round that failed as a whole is told, one that left files behind tells them itself', () => {
+  const remote = (last: Partial<SyncPass> | null, running: SyncPass | null = null) => ({ running, last: last && pass(last) }) as RemoteProgress
+  const none = { files: 0, bytes: 0 }
+  const refused = { status: 'error' as const, reason: '[FSTask:initBins] S3 GET failed (HTTP 403): <Error><Message>Access Denied</Message></Error>', failed: none }
+  assert.equal(lastFailure(remote(refused)), 'The last round failed: S3 GET failed (HTTP 403): Access Denied')
+  assert.equal(lastFailure(remote({ ...refused, reason: null })), 'The last round failed.')
+  assert.equal(lastFailure(remote({ ...refused, failed: { files: 1, bytes: 1 } })), null)
+  assert.equal(lastFailure(remote({ status: 'success' })), null)
+  assert.equal(lastFailure(remote(null)), null)
+  assert.equal(overviewText([{ vault_id: 1, vault_name: 'a', remotes: [remote(refused)] } as unknown as VaultProgress]), 'The last round of one vault failed.')
 })

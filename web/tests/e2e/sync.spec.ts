@@ -287,6 +287,14 @@ test('the copies say who vouches for them, and what is missing by name', async (
   await shoot(page, 'copies')
 })
 
+test('a round that failed as a whole is told beside its copy', async ({ page }) => {
+  const reason = '[FSTask:initBins] S3 GET failed (HTTP 403): <Error><Message>Access Denied</Message></Error>'
+  await script(page, { progress: progressOf({ running: null, last: { ...ROUND, status: 'error', phase: null, reason, ended_at: NOW, active: [], failed: NONE, failures: [] }, next: DUE }) })
+  await page.goto('/sync')
+  await expect(page.getByText('The last round of one vault failed.')).toBeVisible()
+  await expect(page.getByTestId('sync-copies')).toContainText('The last round failed: S3 GET failed (HTTP 403): Access Denied')
+})
+
 test('without push the page asks every few seconds', async ({ page }) => {
   const world: World = { progress: progressOf({ running: ROUND, next: AFTER }), pushes: false }
   const { sent } = await script(page, world)

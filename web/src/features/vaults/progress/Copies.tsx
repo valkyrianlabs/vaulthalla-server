@@ -19,6 +19,7 @@ import {
   heldBar,
   heldPercent,
   lacking,
+  lastFailure,
   lastFullSync,
   nextText,
   reasonLabel,
@@ -130,6 +131,7 @@ const Copy = ({
   const percent = heldPercent(copy)
   const bar = heldBar(copy)
   const missing = lacking(copy)
+  const failure = lastFailure(live)
   return (
     <li className="py-3.5">
       <div className="grid items-start gap-x-6 gap-y-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)_9rem]">
@@ -171,6 +173,7 @@ const Copy = ({
           </p>
         </div>
       </div>
+      {failure ? <p className="mt-2 text-sm break-words text-danger">{failure}</p> : null}
       {copy.missing.length ?
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
           {copy.missing.map(m => (

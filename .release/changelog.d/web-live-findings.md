@@ -1,0 +1,5 @@
+- Web: a finding says the same of several vaults once, and storage errors in plain words instead of the provider's XML
+- Web: a vault's sync status says why, and a run stopped by its limit of requests names that limit
+- Web: the Sync page tells when the last round of a vault failed
+- Web: trends of a young server: a first bar is drawn, and no reading is dated in the future
+- Web: a vault's status badge says that it is about its storage, not its syncs

@@ -21,7 +21,7 @@ import {
   UsersIcon,
   SackDollarIcon,
 } from '@/components/ui/icons'
-import { formatDate, titleCase } from '@/lib/format'
+import { formatDate } from '@/lib/format'
 import { useCredentials, useUserNames, useVault, useVaultId } from '@/features/vaults/hooks'
 import { providerLabel, type VaultDetail } from '@/features/vaults/model'
 import { bucketState, vaultBuckets } from '@/models/vaultBuckets'
@@ -145,8 +145,8 @@ const VaultHeader = ({ vault }: { vault: VaultDetail }) => {
             {!vault.is_active ? (
               <Badge tone="neutral">Inactive</Badge>
             ) : status ? (
-              <span title="Storage backend status reported by the server">
-                <SeverityBadge severity={status} label={titleCase(status)} />
+              <span title="Whether the vault’s files can be read and written here. Its syncs have a status of their own.">
+                <SeverityBadge severity={status} label={`Storage ${status.replaceAll('_', ' ')}`} />
               </span>
             ) : (
               <Badge tone="neutral">Active</Badge>

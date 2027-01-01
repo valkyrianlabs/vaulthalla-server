@@ -2,6 +2,7 @@
 import type { WsModels } from '@/util/generated/wsContract'
 import type { Tone } from '../../../../lib/tone.ts'
 import { formatBytes, formatDateTime, formatDuration, formatInt, formatTime } from '../../../../lib/format.ts'
+import { plainError } from '../../../../lib/plainError.ts'
 
 export type SyncRun = WsModels['SyncRun']
 export type RunState = SyncRun['status'] | 'silent'
@@ -28,7 +29,8 @@ export const RUN_WORD: Record<RunState, string> = {
 }
 export const RUN_TONE: Record<RunState, Tone> = { success: 'ok', error: 'danger', stalled: 'danger', cancelled: 'neutral', running: 'info', pending: 'neutral', silent: 'unknown' }
 
-const TRIGGER: Partial<Record<string, string>> = { schedule: 'by the schedule', manual: 'by hand', startup: 'when the server started', webhook: 'by a webhook', retry: 'as a retry' }
+// The server writes "webhook" for every run outside the schedule: "Sync now", a change that was made here, a bucket's notice.
+const TRIGGER: Partial<Record<string, string>> = { schedule: 'by the schedule', manual: 'by hand', startup: 'when the server started', webhook: 'outside the schedule', retry: 'as a retry' }
 // "by the schedule", "as retry 2"
 export const triggerText = (run: SyncRun) =>
   run.retry_attempt ? `as retry ${formatInt(run.retry_attempt)}` : (TRIGGER[run.trigger] ?? run.trigger)
@@ -47,10 +49,13 @@ export const lengthText = (run: SyncRun, now: number): string | null => {
   }
 }
 
+// The server counts what a run did when it ends by itself. Before that, and when a limit stopped it, its zeros aren't "nothing".
+export const uncounted = (run: SyncRun) => (run.status === 'stalled' || run.ended_at === null) && !run.num_ops_total && !run.bytes_up && !run.bytes_down
+
 // "12 operations, 1.2 GB sent, 3 failed"
 export const amountText = (run: SyncRun): string =>
   [
-    run.num_ops_total ? plural(run.num_ops_total, 'operation') : 'no operations',
+    run.num_ops_total ? plural(run.num_ops_total, 'operation') : uncounted(run) ? null : 'no operations',
     run.bytes_up ? `${formatBytes(run.bytes_up)} sent` : null,
     run.bytes_down ? `${formatBytes(run.bytes_down)} received` : null,
     run.num_failed_ops ? `${formatInt(run.num_failed_ops)} failed` : null,
@@ -59,8 +64,18 @@ export const amountText = (run: SyncRun): string =>
     .filter(Boolean)
     .join(', ')
 
+// The limit of requests per run that a run reached (Request guardrails on the same page), which isn't a price budget.
+const overLimit = (said: string) => /^S3 (?:multipart upload )?request budget exceeded for (\w+)$/.exec(said)?.[1]
+export const stopText = (said: string) => {
+  const kind = overLimit(said)
+  return kind ? `It reached this vault’s limit of ${kind} requests in one run. The limits are under Request guardrails.` : plainError(said)
+}
+
 // Why it ended as it did, in the server's words.
-export const reasonOf = (run: SyncRun): string | null => run.error_message || run.stall_reason || run.error_code || null
+export const reasonOf = (run: SyncRun): string | null => {
+  const said = run.error_message || run.stall_reason || run.error_code
+  return said ? stopText(said) : null
+}
 
 // All of it in a line: what a mark is called for somebody who can't see it.
 export const runLabel = (run: SyncRun, now: number): string => [`${RUN_WORD[runState(run, now)]}, ${formatDateTime(run.started_at)}`, lengthText(run, now), amountText(run), reasonOf(run)].filter(Boolean).join(', ')

@@ -3,6 +3,7 @@
 // The rule and its threshold are the server's; nothing here knows one. Pure: see evidence.test.ts.
 // The fields are read loosely, so this console also works with a contract generated before they existed.
 import { formatBytes, formatDateTime, formatDuration, formatInt, formatPercent } from '../../../lib/format.ts'
+import { plainError } from '../../../lib/plainError.ts'
 
 type Obj = Record<string, unknown>
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {})
@@ -25,6 +26,8 @@ export interface Subject {
   kind: string
   id: string
   name: string | null
+  // Why it is named, in the server's word: "sync_failed".
+  reason: string | null
   detail: string | null
   at: number | null
   // The one record it is about (capability `health.drilldown`): for an operation, the row `id` names the table of.
@@ -69,8 +72,9 @@ export const whyOf = (finding: object, entry?: object): Why => {
       }))
       .filter(e => e.label),
     subjects: list(raw.subjects)
-      .map(s => ({ kind: str(s.kind) ?? '', id: str(s.id) ?? '', name: str(s.name), detail: str(s.detail), at: num(s.at), recordId: str(s.record_id) }))
-      .filter(s => s.id || s.name),
+      .map(s => ({ kind: str(s.kind) ?? '', id: str(s.id) ?? '', name: str(s.name), reason: str(s.reason), detail: plainError(str(s.detail) ?? '') || null, at: num(s.at), recordId: str(s.record_id) }))
+      // "The disk", with nothing more to say about it, is what the finding said already.
+      .filter(s => (s.id || s.name) && (s.kind !== 'disk' || s.name || s.detail)),
     openedAt: num(raw.opened_at),
     openedOften: num(raw.opened_count_7d),
     explanation: explanation.meaning || explanation.causes.length || explanation.steps.length ? explanation : null,
@@ -103,7 +107,7 @@ const LIMIT: Record<string, string> = { gt: 'above', gte: 'from', lt: 'below', l
 export const limitText = (e: Evidence): string | null => {
   if (e.threshold === null || e.unit === 'boolean' || !e.comparison || !(e.comparison in LIMIT)) return null
   if (e.comparison === 'gt' && e.threshold <= 0) return null
-  return `reported ${LIMIT[e.comparison]} ${valueText(e.threshold, e.unit)}`
+  return `reported ${LIMIT[e.comparison]} ${valueText(e.threshold, e.unit)}${e.comparison === 'gte' ? ' on' : ''}`
 }
 
 // "in the last hour"
@@ -133,7 +137,21 @@ export const openText = (openedAt: number, now = Date.now()) => {
 export const failureId = (source: string, id: string) => `failure-${source}-${id}`
 
 export const subjectHref = (s: Subject) =>
-  s.kind === 'vault' && /^\d+$/.test(s.id) ? `/vaults/${s.id}`
+  // A failing sync is told run by run on the vault's own tab.
+  s.kind === 'vault' && /^\d+$/.test(s.id) ? `/vaults/${s.id}${s.reason === 'sync_failed' ? '/sync' : ''}`
   : s.kind === 'operation' && s.recordId ? `/health/activity#${encodeURIComponent(failureId(s.id, s.recordId))}`
   : null
-export const subjectName = (s: Subject) => s.name ?? (s.kind === 'vault' ? `Vault ${s.id}` : s.id)
+// The server's word for an operation: "rename", "share_upload".
+const spoken = (word: string) => word.charAt(0).toUpperCase() + word.slice(1).replaceAll('_', ' ')
+export const subjectName = (s: Subject) => (s.kind === 'operation' ? spoken(s.name ?? s.id) : (s.name ?? (s.kind === 'vault' ? `Vault ${s.id}` : s.id)))
+
+// Vaults of which the same is said stand together, so that it is said once.
+export const subjectGroups = (subjects: Subject[]): Subject[][] => {
+  const out: Subject[][] = []
+  for (const s of subjects) {
+    const same = s.kind === 'vault' && s.detail ? out.find(g => g[0].kind === 'vault' && g[0].detail === s.detail && g[0].at === s.at) : undefined
+    if (same) same.push(s)
+    else out.push([s])
+  }
+  return out
+}

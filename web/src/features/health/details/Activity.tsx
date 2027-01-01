@@ -8,6 +8,7 @@ import { useWs } from '@/lib/query'
 import { Meter } from '@/components/ui/Stat'
 import { ChevronRightIcon } from '@/components/ui/icons'
 import { formatBytes, formatDateTime, formatInt, formatRelative, titleCase } from '@/lib/format'
+import { plainError } from '@/lib/plainError'
 import { BarList } from '@/features/health/charts'
 import { formatUnit } from '@/features/health/units'
 import { Detail, DetailSkeleton, Readings, Status, SubHeading } from '@/features/health/components'
@@ -34,7 +35,7 @@ const Failure = ({ id, here, operation, status, at, path, error }: { id?: string
       </span>
     </div>
     {path ? <p className="mt-1 font-mono text-xs break-all text-fg-muted">{path}</p> : null}
-    {error ? <p className="mt-1 break-words text-fg-muted">{error}</p> : null}
+    {error ? <p className="mt-1 break-words text-fg-muted">{plainError(error)}</p> : null}
   </li>
 )
 
@@ -62,11 +63,13 @@ export const Failures = () => {
     <Detail query={useOperations()}>
       {stats => {
         const errors = list(stats.recent_operation_errors).map(e => ({ ...e, anchor: text(e.id) && text(e.source) ? failureId(text(e.source)!, text(e.id)!) : undefined }) as typeof e & { anchor?: string })
+        const failed = (num(stats.failed_operations_24h) ?? 0) + (num(stats.failed_share_uploads_24h) ?? 0)
         const missing = wanted !== null && !errors.some(e => e.anchor === wanted)
         const subject = missing ? (health?.findings ?? []).flatMap(f => whyOf(f).subjects).find(s => s.kind === 'operation' && s.recordId && failureId(s.id, s.recordId) === wanted) : undefined
         return (
           <>
             {missing ? <Elsewhere id={wanted} subject={subject} /> : null}
+            {errors.length && failed > errors.length ? <p className="mb-2 text-sm text-fg-subtle">The newest {formatInt(errors.length)} are listed.</p> : null}
             {errors.length ? (
               <ul className="border-y border-line" data-testid="health-failures">
                 {errors.map((e, i) => (
