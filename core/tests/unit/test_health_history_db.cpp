@@ -146,7 +146,7 @@ TEST_F(HealthHistoryDb, RetentionKeepsWhatIsOpenAndBoundsWhatComesAndGoes) {
 // An overview of some cards says nothing about the others: neither are their findings over nor their acknowledgements.
 TEST_F(HealthHistoryDb, APartialOverviewEndsNothing) {
     using db::query::health::FindingState;
-    (void)history::record({warning()}, {}, kNow);
+    (void)history::record({warning()}, {}, static_cast<std::uint64_t>(std::time(nullptr)) - 10);
     FindingState::put({.cls = kWarning.first, .state = "acknowledged", .severity = "warning", .setByName = "admin"});
     stats::model::DashboardOverview partial;
     health::annotate(partial);

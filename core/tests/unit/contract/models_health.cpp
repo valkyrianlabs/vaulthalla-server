@@ -5,6 +5,7 @@
 
 #include "health/Catalog.hpp"
 #include "health/Findings.hpp"
+#include "ops/Health.hpp"
 
 namespace vh::test::contract_models {
 
@@ -70,6 +71,17 @@ void checkHealthModels(Checker& c) {
             "a line for a terminal");
     c.check(json(health::findClass("system.db.warning")->explanation), "HealthExplanation", "a class's explanation");
     for (const auto& cls : health::catalog()) c.check(json(cls), "HealthFindingClass", cls.code);
+
+    c.check(json(ops::health::TimelineEvent{.kind = "finding_severity_changed", .at = 1795700000, .message = "12% failed",
+                                            .severity = "error", .previousSeverity = "warning", .cls = "system.fuse.error_rate_high",
+                                            .subject = "", .title = "Filesystem errors are high", .openedAt = 1795600000, .why = raised.why}),
+            "HealthEvent", "a finding that got worse");
+    c.check(json(ops::health::TimelineEvent{.kind = "version_changed", .at = 1795700000, .message = "started", .version = "1.46.0",
+                                            .previousVersion = "1.45.0"}), "HealthEvent", "an upgrade");
+    c.check(json(ops::health::TimelineEvent{.kind = "sync_failed", .at = 1795700000, .message = "failed", .severity = "error",
+                                            .vaultId = 3, .vaultName = "photos", .error = "AccessDenied"}), "HealthEvent", "a sync");
+    c.check(json(ops::health::TimelineEvent{.kind = "config_changed", .at = 1795700000, .message = "changed",
+                                            .action = "trash.server.set", .actor = "admin"}), "HealthEvent", "a setting");
 
     health::Snapshot snapshot{.overallStatus = "error",
                               .errorCount = 1,

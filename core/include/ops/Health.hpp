@@ -38,6 +38,22 @@ nlohmann::json silence(const Actor& actor, const SilenceRequest& request);
 // Removes whatever mark the class has (a silence, or an acknowledgement). NotFound when it has none.
 nlohmann::json unsilence(const Actor& actor, const std::string& cls, const std::string& subject);
 
+// One of them (ws model HealthEvent). What doesn't apply to its kind is unset.
+struct TimelineEvent {
+    std::string kind{};   // server_started | version_changed | finding_opened | finding_severity_changed | finding_cleared | sync_failed | config_changed
+    std::uint64_t at = 0;
+    std::string message{};
+    std::optional<std::string> severity{}, previousSeverity{};
+    std::optional<std::string> cls{}, subject{}, title{};
+    std::optional<std::uint64_t> openedAt{};
+    vh::health::Why why{};
+    std::optional<std::string> version{}, previousVersion{};
+    std::optional<std::uint64_t> vaultId{};
+    std::optional<std::string> vaultName{}, error{};
+    std::optional<std::string> action{}, actor{};
+};
+void to_json(nlohmann::json& j, const TimelineEvent& event);
+
 struct EventsRequest {
     std::optional<std::uint64_t> since{};   // epoch seconds; default: a day before `until`
     std::optional<std::uint64_t> until{};   // not included; default: now

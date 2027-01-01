@@ -126,7 +126,7 @@ TEST(HealthEvidence, FilesystemErrorsNameTheirErrnos) {
     for (int i = 0; i < 80; ++i) fuse.record_success(sm::FuseOperation::Read, 1);
     for (int i = 0; i < 15; ++i) fuse.record_error(sm::FuseOperation::Read, EIO, 1);
     for (int i = 0; i < 5; ++i) fuse.record_error(sm::FuseOperation::Write, ENOSPC, 1);
-    for (int i = 0; i < 100; ++i) fuse.record_error(sm::FuseOperation::GetAttr, ENOENT, 1);
+    for (int i = 0; i < 100; ++i) fuse.record_error(sm::FuseOperation::Lookup, ENOENT, 1);
     fuse.record_error(sm::FuseOperation::Read, 100000, 1);
     const auto stats = fuse.snapshot();
     ASSERT_GE(stats.alertableErrnos60m.size(), 3u);
