@@ -65,6 +65,14 @@ test('one finding leads the page and its check', async ({ page }) => {
   await shoot(page, '02-one-finding')
 })
 
+test('a queue in which something stalled isn’t idle', async ({ page }) => {
+  await start(page, ADMIN, { findings: [{ ...queue, severity: 'error' }], stalled: 1 })
+  const row = page.locator('[data-check="operations"]')
+  await expect(row).toHaveAttribute('data-state', 'critical')
+  await expect(row.getByTestId('check-figure')).toHaveText('1 stalled')
+  await shoot(page, '20-stalled')
+})
+
 test('three findings are shown, worst first, and the rest are behind a count', async ({ page }) => {
   await start(page, ADMIN, { findings: [syncFailing, queue, budget, database, fuse] })
   await expect(page.getByTestId('health-finding')).toHaveCount(3)

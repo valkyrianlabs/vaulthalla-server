@@ -1,0 +1,12 @@
+{
+	admin off
+	auto_https off
+	storage file_system {$STORE}
+}
+http://localhost:{$PROXY} {
+	@ws path /ws /ws/*
+	reverse_proxy @ws 127.0.0.1:{$WS}
+	@http path /preview* /download* /upload* /auth*
+	reverse_proxy @http 127.0.0.1:{$HTTP}
+	reverse_proxy 127.0.0.1:{$WEB}
+}

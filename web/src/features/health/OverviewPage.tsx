@@ -1,14 +1,18 @@
 'use client'
 
-import React from 'react'
+import React, { Suspense, lazy } from 'react'
+import dynamic from 'next/dynamic'
 import { useCan } from '@/lib/permissions'
 import { useSyncSignal } from '@/components/shell/syncSignal'
 import { Attention } from '@/features/health/overview/Attention'
 import { CheckRows } from '@/features/health/overview/CheckRows'
-import { PinnedTrends } from '@/features/health/overview/PinnedTrends'
-import { Silenced } from '@/features/health/overview/Silenced'
+import { PinsBones } from '@/features/health/overview/PinsBones'
 import { checkRows } from '@/features/health/overview/checks'
 import { useHealth } from '@/features/health/state'
+
+// React's own lazy, because the placeholder has to know how many pins there are. Nothing here is rendered on the server.
+const PinnedTrends = lazy(() => import('@/features/health/overview/PinnedTrends'))
+const Silenced = dynamic(() => import('@/features/health/overview/Silenced'), { ssr: false })
 
 const NOTHING = checkRows({ overallStatus: 'unknown', errorCount: null, warningCount: null, checkedAt: null, attention: [], cards: [] }, { findings: [] })
 
@@ -26,8 +30,10 @@ export function OverviewPage() {
         trendsPending={trendsPending}
         stale={unreachable}
       />
-      <PinnedTrends trends={trends} pending={trendsPending} />
-      <Silenced rows={lists?.silenced ?? []} actions={actions} />
+      <Suspense fallback={<PinsBones />}>
+        <PinnedTrends trends={trends} pending={trendsPending} />
+      </Suspense>
+      {lists?.silenced.length ? <Silenced rows={lists.silenced} actions={actions} /> : null}
     </div>
   )
 }

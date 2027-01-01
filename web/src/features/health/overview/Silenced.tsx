@@ -11,9 +11,9 @@ import { FINDINGS_COPY as C } from '@/features/health/findings/copy'
 import { stateText, type SilencedRow } from '@/features/health/findings/model'
 import type { FindingActions } from '@/features/health/findings/useFindingActions'
 
-// Every silence, folded away: nobody is told about these, and the page only says how many there are.
-export const Silenced = ({ rows, actions }: { rows: SilencedRow[]; actions: FindingActions }) =>
-  rows.length ? (
+// Every silence, folded away (loaded when there is one, at the end of its page): nobody is told about these, and the page only says how many there are.
+export default function Silenced({ rows, actions }: { rows: SilencedRow[]; actions: FindingActions }) {
+  return (
     <details id="health-silenced" className="group">
       <summary className="flex w-fit cursor-pointer list-none items-center gap-1.5 rounded-control px-2 py-1 text-sm text-fg-muted transition-colors hover:text-fg sm:px-3 [&::-webkit-details-marker]:hidden">
         <ChevronRightIcon aria-hidden className="size-3.5 transition-transform group-open:rotate-90" />
@@ -45,4 +45,5 @@ export const Silenced = ({ rows, actions }: { rows: SilencedRow[]; actions: Find
         ))}
       </ul>
     </details>
-  ) : null
+  )
+}

@@ -90,7 +90,7 @@
   to `surface-3`; status `ok|info|warn|danger|unknown`; `series-1/2/3` for charts, never status; utilities `glass`,
   `glass-strong`, `panel`, `tabular`, `skeleton`, `wordmark`). Primitives in `src/components/ui/*` (Button, IconButton, Field/Input/Select/Textarea,
   Choice (native Checkbox/Switch), Dialog/Sheet, `confirm()`, Menu (Dropdown + pointer-anchored context menu, Radix
-  lazy-loaded on first interaction), Popover (lazy), CSS-only Tooltip, Tabs/LinkTabs/Segmented, Badge, StatusIcon, StatusChip, Notice/StatusLine, Panel/
+  lazy-loaded on first interaction), Popover (lazy), CSS-only Tooltip, LinkTabs/Segmented (`Tabs.tsx`) and Tabs with panels (`PanelTabs.tsx`, brings Radix: 9 KB), Badge, StatusIcon, StatusChip, Notice/StatusLine, Panel/
   PageHeader, Empty/Error/QueryState, Stat tiles/Meter/SegmentBar, Sparkline, DataTable, `notify`, `icons.ts`).
   `bin/check-colors.mjs` fails on raw palette/arbitrary colors outside `components/ui`. `/dev/ui` (development
   builds only) renders every primitive. The name beside the logo is `wordmark` (Helvetica Neue); no serif type anywhere.
@@ -178,11 +178,19 @@
   as `?trend=<series key>&range=1h|7d|30d&with=<series key>`. One scale per chart (`TimeSeriesChart` takes one series); the second
   metric has a chart of its own under the same crosshair. Marks come from `health.events.list` (capability `health.evidence`), which
   the server audits per call: asked once per range when somebody opens the explorer, never polled. Without it, the open
-  findings' `opened_at` is marked.
+  findings' `opened_at` is marked. A `config_changed` event is near in time to every trend (a diamond at the foot, the audit trail's own
+  sentence, `by <actor>` where it doesn't say who); `omitted` with that kind says so in the list.
+- **Out of `/health`'s first load** (224 of 240 KB; the overview's own budget to keep): the pinned trends with `charts.tsx`
+  (`PinsBones` holds their place), the silenced list, `overview/Why.tsx` with `findings/evidence.ts` (part pages and the inspector),
+  `findings/{laterCopy,silence,badge}.ts` and `trends/find.ts`. Turbopack keeps a module whole, so what only a later chunk needs gets
+  a file of its own.
+- **Links to vaults** on Health go through `vaultLinks.ts` (`storage.vault.list`, asked when there is one to show): a vault the account
+  may not open is plain text, and its Sync tab needs the owner or `admin.vaults.*.view_stats`.
 - **Drill-down** (capability `health.drilldown`): a point with `min`/`max` gets a band (`trends/band.ts`; only between points that have
   one); `operations_failed` is a count (`Trend.counts`, `COUNTS` in `series.ts`): `parseTrends` adds it up in steps (`binned`), every chart
-  draws bars and its number is the sum (`readingOf`). `charts.tsx` is in `/health`'s first load: what only the explorer draws is in
-  `trends/marks.tsx`, through the chart's `behind` and `over`. A `sync_failed` event with a `run_id` is marked on every trend and links
+  draws bars and its number is the sum (`readingOf`). What only the explorer draws is in
+  `trends/marks.tsx`, through the chart's `behind` and `over`. The inspector of failed operations shows those bars (`trends/find.ts`), the
+  24-hour count where there are none. A `sync_failed` event with a `run_id` is marked on every trend and links
   to `/vaults/<id>/sync?run=<run_id>`. A finding's subject with `record_id` links to `/health/activity#failure-<source>-<id>`.
 - **Sync runs** (`features/vaults/sync/runs`, lazy, same capability): the strip on a vault's Sync tab (local vaults, too) from
   `stats.vault.sync.runs`, 50 a page, `?run=<id>` opens one. `model.ts` says what a run reads as: running or pending without a sign of life

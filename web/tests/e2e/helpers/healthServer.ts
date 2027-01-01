@@ -18,7 +18,8 @@ export const card = (id: string, title: string, severity: string, metrics: Obj[]
   id: `system.${id}`, section_id: 'x', title, description: '', href: '/health', variant: 'tiles', size: '2x1', severity,
   available: true, unavailable_reason: null, summary: '', metrics, warnings: [], errors: [], checked_at: NOW,
 })
-export const cards = (over: Record<string, string> = {}, sessions = 6) =>
+// `stalled`: uploads that don't move, which count neither as running nor as waiting.
+export const cards = (over: Record<string, string> = {}, sessions = 6, stalled = 0) =>
   [
     card('health', 'System health', 'info', [m('services', 'Services', '37/37', 37), m('protocols', 'Protocols', '4/4'), m('deps', 'Deps', '10/10')]),
     card('threadpools', 'Thread pools', 'healthy', [m('pressure', 'Pressure', 'normal'), m('queue', 'Queue', '3', 3), m('pools', 'Pools', '6', 6), m('workers', 'Workers', '54', 54)]),
@@ -30,7 +31,7 @@ export const cards = (over: Record<string, string> = {}, sessions = 6) =>
     card('storage', 'Storage', 'healthy', [m('vaults', 'Vaults', '13', 13), m('s3', 'S3', '9', 9), m('local', 'Local', '4', 4), m('inactive', 'Inactive', '1', 1)]),
     card('retention', 'Retention', 'healthy', [m('trash', 'Trash', '412', 412), m('overdue', 'Overdue', '0', 0), m('trash_bytes', 'Trash Bytes', '41 GB', 4.1e10), m('cache_bytes', 'Cache', '2.6 GB', 2.6e9)]),
     card('db', 'Database', 'healthy', [m('connections', 'Connections', '10', 10), m('max_connections', 'Max', '100', 100), m('cache_hit', 'Cache hit', '99.1%', 0.991), m('size', 'Size', '820 MB', 8.2e8, 'bytes'), m('oldest_tx', 'Oldest', '400 ms', 0.4), m('deadlocks', 'Deadlocks', '0', 0)]),
-    card('operations', 'Operations', 'healthy', [m('pending', 'Pending', '0', 0), m('in_progress', 'In progress', '2', 2), m('failed_24h', 'Failed', '0', 0), m('active_uploads', 'Uploads', '1', 1)]),
+    card('operations', 'Operations', 'healthy', [m('pending', 'Pending', '0', 0), m('in_progress', 'In progress', stalled ? '0' : '2', stalled ? 0 : 2), m('stalled', 'Stalled', String(stalled), stalled), m('stalled_uploads', 'Stalled uploads', String(stalled), stalled), m('failed_24h', 'Failed', '0', 0), m('active_uploads', 'Uploads', '1', 1)]),
     card('pricing_budget', 'Budget', 'info', [m('active_policies', 'Policies', '0', 0), m('monthly_spend', 'Month', '$4.18', 4.18)]),
     ...['alerts', 'vaults', 'catalog', 'overrides', 'providers'].map(id => card(`pricing_${id}`, id, 'healthy')),
   ].map(c => ({ ...c, severity: over[c.id as string] ?? c.severity }))
@@ -160,6 +161,9 @@ export const silenced = finding('system.pricing_alerts.open', { class_title: 'Co
 export const retention = mark('system.retention.overdue', { state: 'silenced', severity: 'warning', set_at: NOW - 3 * 86_400, note: 'Retention runs weekly here.' })
 const catalog = [{ class: 'system.retention.overdue', card_id: 'system.retention', title: 'Retention overdue', max_severity: 'warning', notifies: true, remedies: [] }]
 
+// A vault as storage.vault.list has it; 7 is who is signed in.
+export const vault = (id: number, name: string, owner_id = 7) => ({ id, name, slug: `v${id}`, fuse_name: null, effective_fuse_name: name, description: '', type: 's3', owner_id, quota: 0, is_active: true, created_at: '2026-01-01T00:00:00Z' })
+
 interface State {
   findings: Obj[]
   silences: Obj[]
@@ -174,11 +178,18 @@ interface State {
   drilldown: boolean
   // The server started minutes ago: one reading of every series, of a step that ends after now.
   young: boolean
+  // Uploads that don't move.
+  stalled: number
+  // What health.events.list tells besides, and the kinds it leaves out for this account.
+  changes: Obj[]
+  omitted: string[]
+  // The vaults this account may open.
+  vaults: Obj[]
   details: Record<string, Obj>
 }
 
 export const start = async (page: Page, role: string[], over: Partial<State> = {}, path = '/health') => {
-  const state: State = { findings: [], silences: [], sessions: 6, layout: {}, down: false, hold: false, trends: true, events: true, drilldown: false, young: false, details: {}, ...over }
+  const state: State = { findings: [], silences: [], sessions: 6, layout: {}, down: false, hold: false, trends: true, events: true, drilldown: false, young: false, stalled: 0, changes: [], omitted: [], vaults: [vault(4, 'Photos'), vault(5, 'Family tapes')], details: {}, ...over }
   const sockets: { push: (command: string, data: unknown) => void; close: () => void }[] = []
   const manage = role.includes('admin.stats.manage')
 
@@ -211,16 +222,18 @@ export const start = async (page: Page, role: string[], over: Partial<State> = {
       case 'stats.dashboard.overview': {
         if (state.hold) return { hold: true }
         const raised = Object.fromEntries(state.findings.map(f => [f.card_id as string, f.severity as string]))
-        return { data: { stats: { ...health(), attention: [], sections: [], cards: cards(raised, state.sessions) } } }
+        return { data: { stats: { ...health(), attention: [], sections: [], cards: cards(raised, state.sessions, state.stalled) } } }
       }
       case 'stats.system.trends':
         if (state.hold) return { hold: true }
         return state.trends ? { data: { stats: { window_hours: Number(p.window_hours), checked_at: NOW, series: state.young ? youngSeries() : (state.drilldown ? drilldownSeries : series)(Number(p.window_hours)) } } } : { error: 'No snapshots', code: 'unavailable' }
       case 'health.events.list': {
         if (!state.events) return { error: 'Unknown command', code: 'invalid' }
-        const events = (state.drilldown ? RUN_EVENTS : EVENTS).filter(e => e.at >= Number(p.since) && e.at < Number(p.until))
-        return { data: { events, since: p.since, until: p.until, limit: p.limit, truncated: false, omitted: [] } }
+        const events = [...(state.drilldown ? RUN_EVENTS : EVENTS), ...(state.changes as typeof EVENTS)].sort((a, b) => b.at - a.at).filter(e => e.at >= Number(p.since) && e.at < Number(p.until))
+        return { data: { events, since: p.since, until: p.until, limit: p.limit, truncated: false, omitted: state.omitted } }
       }
+      case 'storage.vault.list':
+        return { data: { vaults: state.vaults } }
       case 'trash.server.get':
         return { data: { server: { keep: '24h', keep_seconds: 86_400, max_size: '5%', low_space: '10%', limit_bytes: 2e11, disk: { size_bytes: 1.0e12, used_bytes: 4.92e11, free_bytes: 5.08e11, low: false, low_below_bytes: 1e11, warning: null }, ...TRASH } } }
       case 'dashboard.preferences.get':
@@ -247,7 +260,7 @@ export const start = async (page: Page, role: string[], over: Partial<State> = {
       }
     }
   }
-  const OWNED = /^(meta\.hello|health\.|stats\.|trash\.server\.get|dashboard\.preferences\.)/
+  const OWNED = /^(meta\.hello|health\.|stats\.|storage\.vault\.list|trash\.server\.get|dashboard\.preferences\.)/
   const sent = await scriptWs(page, c => OWNED.test(c), answer, {
     superAdmin: role,
     down: () => state.down,

@@ -523,6 +523,9 @@ Dev mode requires both `VH_BUILD_MODE=dev` and the gitignored `enable_dev_mode` 
 - `tools/smoke/s3_gateway_bucket_subresources.py`: read-only boto3 check of one bucket's configuration answers
   (location, versioning, lifecycle, policy, ListObjectVersions); run by
   `S3GatewayDbTest.Boto3HearsS3sAnswersForBucketConfiguration`.
+- `tools/dev/live-console/` (its `README.md` has the order): a private test-mode daemon, the built console behind Caddy and a fake S3 with
+  faults that change while it runs, scripts that make trouble on purpose (refused and overloaded buckets, a reached request limit, a daemon
+  killed during an upload, failing operations) and `walk.mjs`, which signs in and photographs the pages. By hand, never CI.
 - `tools/e2e/{load_env.sh,provision_e2e_user.sh}` + `web/tests/e2e` (Playwright). MFA (#405): the e2e account is an
   admin, so provisioning gives it a TOTP factor before any worker starts (`tools/e2e/enroll_totp.py`: the real ws
   sign-in through `tools/lab/mfa.py`, the seed in `$RESULT_DIR/totp-<user>.json`, 0600, exported as

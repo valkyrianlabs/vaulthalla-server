@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseTrends, readingOf, sparkDomain, trendFor } from './series.ts'
+import { parseTrends, readingOf, sparkDomain } from './series.ts'
+import { trendFor } from './find.ts'
 
 const pts = (...v: number[]) => v.map((value, i) => ({ created_at: 1000 + i * 300, value }))
 const day = parseTrends({
@@ -54,4 +55,14 @@ test('the step that is still running ends now, not in the future', () => {
   assert.deepEqual(t.points.map(p => p.t), [1000, 1300, 1400])
   // Recording began where the first step did.
   assert.equal(t.since, 700)
+})
+
+test('failed operations are shown when they failed, where the server has that and there is a bar to draw', () => {
+  const answer = (failed: number[] | null) =>
+    parseTrends({ checked_at: 5000, series: [{ key: 'operations_failed_24h', unit: 'count', points: pts(3, 3) }, ...(failed ? [{ key: 'operations_failed', unit: 'count', points: pts(...failed) }] : [])] })
+  assert.equal(trendFor(answer([0, 3]), 'system.operations', 'failed_24h', 'count')?.key, 'operations_failed')
+  assert.equal(trendFor(answer([2]), 'system.operations', 'failed_24h', 'count')?.key, 'operations_failed')
+  // Recorded since a moment ago, and what failed was before.
+  assert.equal(trendFor(answer([0, 0]), 'system.operations', 'failed_24h', 'count')?.key, 'operations_failed_24h')
+  assert.equal(trendFor(answer(null), 'system.operations', 'failed_24h', 'count')?.key, 'operations_failed_24h')
 })

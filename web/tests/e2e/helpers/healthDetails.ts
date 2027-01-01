@@ -96,7 +96,7 @@ export const DETAILS: Record<string, Obj> = {
   },
 }
 
-const event = (kind: string, at: number, over: Obj = {}) => ({
+export const event = (kind: string, at: number, over: Obj = {}) => ({
   kind, at, message: '', severity: null, previous_severity: null, class: null, subject: null, title: null, opened_at: null, evidence: [], subjects: [], version: null, previous_version: null, vault_id: null, vault_name: null, error: null,
   action: null, actor: null, ...over,
 })

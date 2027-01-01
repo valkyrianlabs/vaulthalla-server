@@ -57,6 +57,19 @@ test('a check that could not be made is Unknown, and says why', () => {
   assert.equal(rows([found('system.db.unavailable', 'warning', 'No stats')]).database.state, 'unknown')
 })
 
+test('a queue with something stalled is not idle', () => {
+  const ops = (running: number, waiting: number, stalled: number, uploads: number) =>
+    quiet.map(c => (c.id === 'system.operations' ? card(c.id, 'error', [['in_progress', running], ['pending', waiting], ['stalled', stalled], ['stalled_uploads', uploads]].map(([k, n]) => metric(String(k), String(n), Number(n)))) : c))
+  const stuck = [found('system.operations.stalled', 'error', '1 upload has not moved')]
+  assert.equal(rows().operations.figure, 'Queue idle')
+  assert.equal(rows(stuck, ops(0, 0, 1, 1)).operations.figure, '1 stalled')
+  // The stalled operation is one of the three.
+  assert.equal(rows(stuck, ops(2, 1, 1, 0)).operations.figure, '1 stalled, 2 others')
+  assert.equal(rows([], ops(2, 1, 0, 0)).operations.figure, '2 running, 1 waiting')
+  // The finding is there before the card says it.
+  assert.equal(rows(stuck).operations.figure, null)
+})
+
 test('the headline answers the question', () => {
   const calm = Object.values(rows())
   const say = (findings: { severity: string; state: string }[], r = calm) => {

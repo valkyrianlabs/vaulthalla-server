@@ -1,5 +1,7 @@
 'use client'
 
+// A chunk of its own, with the chart: PinsBones keeps its place on the overview until it is there.
+
 import React, { useState } from 'react'
 import dynamic from 'next/dynamic'
 import { Button } from '@/components/ui/Button'
@@ -51,7 +53,7 @@ const Pinned = ({ id, trends, pending, onUnpin }: { id: string; trends: DayTrend
   )
 }
 
-export const PinnedTrends = ({ trends, pending }: { trends: DayTrends | undefined; pending: boolean }) => {
+export default function PinnedTrends({ trends, pending }: { trends: DayTrends | undefined; pending: boolean }) {
   const { pins, toggle, ready } = usePins()
   const [choosing, setChoosing] = useState(false)
   if (!ready) return null

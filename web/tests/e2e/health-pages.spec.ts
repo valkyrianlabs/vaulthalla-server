@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { authenticateAndSaveState, authStatePath, explicitSkipRequested } from './helpers/auth'
-import { ADMIN, FUSE, RECENT, VIEW, failures, fuse, finding, queue, shoot, silenced, start, syncFailing } from './helpers/healthServer'
-import { OFFLINE, count } from './helpers/scriptedWs'
+import { NOW, OFFLINE, count } from './helpers/scriptedWs'
+import { event } from './helpers/healthDetails'
+import { ADMIN, FUSE, RECENT, VIEW, failures, fuse, finding, queue, shoot, silenced, start, syncFailing, vault } from './helpers/healthServer'
 
 // The page of each part of the server's health, the trend explorer and the living header, on a scripted server:
 //   VAULTHALLA_E2E_OFFLINE=1 pnpm exec playwright test tests/e2e/health-pages.spec.ts
@@ -328,6 +329,64 @@ test('a failed sync in the event lane opens its run; several in a row are one li
   await expect(list.getByRole('link', { name: /4 syncs of Family tapes failed/ })).toHaveAttribute('href', '/vaults/5/sync?run=905')
   await explorer(page).locator('[data-kind="sync_failed"]').first().click()
   await expect(page).toHaveURL(/\/vaults\/4\/sync\?run=914$/)
+})
+
+test('a changed configuration is told with who changed what, and marked on every chart', async ({ page }) => {
+  const changes = [
+    event('config_changed', NOW - 7.2 * 3600, { action: 'trash.server.set', actor: 'cooper', message: '[trash] cooper set the trash of this server: keep 30d, max_size 5% -> keep 24h, max_size 5%' }),
+    event('config_changed', NOW - 12 * 3600, { action: 'vault.local_limit.set', actor: 'ana', vault_id: 4, message: 'Local limit of vault 4: 20 GB' }),
+    // Saved in several steps within a minute: one mark, three lines.
+    ...[0, 20, 40].map(s => event('config_changed', NOW - 20 * 3600 - s, { action: 'ops.config', message: `[ops::config] sharing step ${s}` })),
+  ]
+  await start(page, ADMIN, { ...drill, findings: [fuse], changes }, '/health?trend=fuse_error_rate')
+  const list = explorer(page).getByTestId('explorer-moments')
+  await expect(list).toContainText('cooper set the trash of this server: keep 30d, max_size 5% -> keep 24h, max_size 5%')
+  await expect(list).toContainText('Local limit of vault 4: 20 GB, by ana')
+  await expect(list).not.toContainText('[')
+  await expect(list.getByText(/^sharing step/)).toHaveCount(3)
+  await expect(explorer(page).locator('[data-testid="chart-moment"][data-kind="configured"]')).toHaveCount(3)
+  await expect(explorer(page)).not.toContainText('can’t see configuration changes')
+  await shoot(page, '67-explorer-changes')
+})
+
+test('an account that can’t see configuration changes is told so', async ({ page }) => {
+  await start(page, VIEW, { ...drill, omitted: ['config_changed'] }, '/health?trend=fuse_error_rate')
+  await expect(explorer(page)).toContainText('This account can’t see configuration changes.')
+  await shoot(page, '68-explorer-omitted')
+})
+
+test('a vault this account may not open is a name, not a link', async ({ page }) => {
+  const subjects = [4, 5].map(id => ({ kind: 'vault', id: String(id), name: `Vault ${id}`, reason: id === 4 ? 'over_local_limit' : 'sync_failed', detail: null, at: null, record_id: null }))
+  // Vault 5 is listed for it, but the sync readings are its owner's.
+  const { sent } = await start(page, VIEW, { ...drill, findings: [{ ...syncFailing, subjects }], vaults: [vault(5, 'Family tapes', 1)] }, `/health?finding=${syncFailing.class}`)
+  const about = page.getByTestId('inspector-subjects')
+  await expect(about).toContainText('Vault 4')
+  await expect.poll(() => count(sent, 'storage.vault.list')).toBe(1)
+  await expect(about.getByRole('link')).toHaveCount(0)
+  await page.goto('/health?trend=operations_failed')
+  const list = explorer(page).getByTestId('explorer-moments')
+  await expect(list).toContainText('A sync of Photos failed')
+  await expect(list).toContainText('4 syncs of Family tapes failed')
+  await expect(list.getByRole('link')).toHaveCount(0)
+  await explorer(page).locator('[data-kind="sync_failed"]').first().click()
+  await expect(page).toHaveURL(/trend=operations_failed/)
+  await page.goto('/health/storage')
+  await section(page, 'All vaults').getByRole('button').first().click()
+  await expect(section(page, 'All vaults').getByRole('link', { name: 'Family tapes' })).toBeVisible()
+  await expect(section(page, 'All vaults')).toContainText('Photos')
+  await expect(section(page, 'All vaults').getByRole('link', { name: 'Photos' })).toHaveCount(0)
+})
+
+test('the inspector of failed operations shows when they failed', async ({ page }) => {
+  await start(page, ADMIN, { ...drill, findings: [failures] }, `/health?finding=${failures.class}`)
+  const chart = page.getByTestId('inspector-chart')
+  await expect(chart).toContainText('Failed operations over time')
+  await expect(chart.getByTestId('chart-bar')).toHaveCount(3)
+  await shoot(page, '69-inspector-bars')
+  // A server that doesn't record it has the count of each moment.
+  await start(page, ADMIN, { findings: [failures] }, `/health?finding=${failures.class}`)
+  await expect(chart).toContainText('Failed operations in 24 hours')
+  await expect(chart.getByTestId('chart-bar')).toHaveCount(0)
 })
 
 test('a failed operation in the inspector leads to its record', async ({ page }) => {

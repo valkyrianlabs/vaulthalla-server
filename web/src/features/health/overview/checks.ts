@@ -145,12 +145,19 @@ const quiet: Record<CheckId, (card: Card_, ctx: CheckContext) => { fact: string 
       figure: inUse === null ? null : max ? `${formatInt(inUse)} of ${formatInt(max)} connections` : count(inUse, 'connection'),
     }
   },
-  operations: card => {
+  operations: (card, ctx) => {
     const ops = card('system.operations')
-    const [failed, running, waiting] = ['failed_24h', 'in_progress', 'pending'].map(key => metricNumber(ops, key))
+    const [failed, running, waiting, stalled, uploads] = ['failed_24h', 'in_progress', 'pending', 'stalled', 'stalled_uploads'].map(key => metricNumber(ops, key))
+    // What stalled is counted as running or waiting, too; uploads that did aren't.
+    const others = (running ?? 0) + (waiting ?? 0) - ((stalled ?? 0) - (uploads ?? 0))
+    const queue = () => join(running ? `${formatInt(running)} running` : null, waiting ? `${formatInt(waiting)} waiting` : null)
     return {
       fact: failed === null ? null : failed === 0 ? 'Nothing failed in 24 hours' : `${formatInt(failed)} failed in 24 hours`,
-      figure: running === null && waiting === null ? null : (join(running ? `${formatInt(running)} running` : null, waiting ? `${formatInt(waiting)} waiting` : null) ?? 'Queue idle'),
+      figure:
+        stalled ? join(`${formatInt(stalled)} stalled`, others > 0 && count(others, 'other'))
+        // The findings can be newer than the card.
+        : running === null && waiting === null ? null
+        : (queue() ?? (ctx.findings.some(f => f.class === 'system.operations.stalled') ? null : 'Queue idle')),
     }
   },
   sync: (card, ctx) => {
