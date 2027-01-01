@@ -31,6 +31,11 @@ vaulthalla/desktop#75; server issues #482, #483).
   event; trend `operations_failed` (`SnapshotService::addFailedOperations`: each sample counts from the end of the
   last stored one, stored as `delta_value` only, which the rollups add up and the trend reads when there is no value); `min`/`avg`/`max` on
   trend points from `stats_metric_rollup`. Tests: `HealthDrilldownDb.*`.
+- **Sync runs** (`sync_event`): one still open when the server starts is closed as `cancelled` with `Event::kServerStopped` as its
+  stall_reason (`Event::closeInterrupted`, from `main`'s `initDeps`, never on a service restart); a cancelled run is no error and no
+  stall. `stalled` is how a run ended: `sync_stats.active_summary` counts it until a later run of the same bucket succeeded or
+  failed. `vh.cleanup_sync_events` (225) caps successes only and keeps the newest one of each vault and bucket, or an older failure
+  would be a vault's latest run. Tests: `SyncRunTruthDbTest.*`.
 - **`health::Catalog`** (`core/src/health/Catalog.cpp`) lists every class: card, title, worst severity, whether it is
   worth interrupting someone (`notifies`: every error; a warning only when something is wrong or waits on a person), and
   remedies. Normal work is no finding: queued or running operations only show as counts (`fillOperationsCard`; `OperationFindings.*`).

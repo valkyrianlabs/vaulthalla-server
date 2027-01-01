@@ -138,7 +138,7 @@ export const Cleanup = () => (
             label: 'Sync history',
             items: int(stats.sync_events_total),
             overdue: int(stats.sync_events_past_retention_count),
-            policy: days(stats.sync_event_retention_days) && `${days(stats.sync_event_retention_days)}${num(stats.sync_event_max_entries) ? `, at most ${formatInt(stats.sync_event_max_entries)}` : ''}`,
+            policy: days(stats.sync_event_retention_days) && `${days(stats.sync_event_retention_days)}${num(stats.sync_event_max_entries) ? `, at most ${formatInt(stats.sync_event_max_entries)} that succeeded` : ''}`,
             oldest: '',
           },
           {

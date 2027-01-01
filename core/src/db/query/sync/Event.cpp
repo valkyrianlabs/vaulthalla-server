@@ -250,6 +250,15 @@ void Event::heartbeat(const EventPtr& event) {
     });
 }
 
+std::size_t Event::closeInterrupted() {
+    return Transactions::exec("SyncEvent::closeInterrupted", [&](pqxx::work& txn) {
+        return static_cast<std::size_t>(
+            txn.exec("UPDATE sync_event SET status = 'cancelled', stall_reason = $1, "
+                     "       timestamp_end = GREATEST(timestamp_begin, heartbeat_at) "   // a NULL counts for nothing
+                     "WHERE status IN ('pending', 'running')", pqxx::params{kServerStopped}).affected_rows());
+    });
+}
+
 std::vector<Event::Failing> Event::vaultsFailing() {
     return Transactions::exec("SyncEvent::vaultsFailing", [&](pqxx::work& txn) {
         std::vector<Failing> out;

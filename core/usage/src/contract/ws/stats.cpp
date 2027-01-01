@@ -60,7 +60,8 @@ std::vector<WsCommandUsage> statsCommands() {
             "stats.vault.sync.runs",
             "A vault's recorded sync runs, the newest first (in the order they were recorded): when, how long, how each ended, its "
             "counts and its error. At most `limit` of them; for older ones ask again with before_id = next_before. Runs are kept "
-            "up to 30 days (sync.event_audit_retention_days), and a busy server keeps fewer because of sync.event_audit_max_entries.",
+            "for sync.event_audit_retention_days (30); of those that succeeded, only the newest sync.event_audit_max_entries of all "
+            "vaults. One that the server's stop cut short is cancelled, with that as its stall_reason.",
             "VaultSyncRuns", false,
             {uinteger("since").opt().nullable().desc("Started at or after this (epoch seconds)."),
              uinteger("until").opt().nullable().desc("Started before this (epoch seconds)."),

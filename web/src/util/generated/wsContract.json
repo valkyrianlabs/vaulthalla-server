@@ -22031,6 +22031,7 @@
       "description": "sync.* (Config.cpp to_json(SyncConfig)).",
       "fields": [
         {
+          "description": "Days sync runs are kept.",
           "minimum": 0,
           "name": "event_audit_retention_days",
           "required": true,
@@ -22039,6 +22040,7 @@
           ]
         },
         {
+          "description": "How many runs that succeeded are kept, the newest of all vaults. Others stay for event_audit_retention_days.",
           "minimum": 0,
           "name": "event_audit_max_entries",
           "required": true,
@@ -24077,7 +24079,7 @@
           ]
         },
         {
-          "description": "null: it hasn't ended, or the server stopped before it did (see heartbeat_at).",
+          "description": "null: it hasn't ended. One that the server's stop cut short ends at its last heartbeat.",
           "minimum": 0,
           "name": "ended_at",
           "required": true,
@@ -24163,7 +24165,7 @@
           ]
         },
         {
-          "description": "Why a budget or a silence stopped it.",
+          "description": "Why it stalled; of a cancelled run, what ended it.",
           "name": "stall_reason",
           "required": true,
           "types": [
@@ -36539,6 +36541,7 @@
           ]
         },
         {
+          "description": "Pending and running ones.",
           "minimum": 0,
           "name": "active_run_count",
           "required": true,
@@ -36563,6 +36566,7 @@
           ]
         },
         {
+          "description": "Runs that stalled since their bucket last had one that succeeded or failed; 0 once a later one did.",
           "minimum": 0,
           "name": "stalled_run_count",
           "required": true,
@@ -36571,6 +36575,7 @@
           ]
         },
         {
+          "description": "null without an active run.",
           "minimum": 0,
           "name": "oldest_active_age_seconds",
           "required": true,
@@ -36580,6 +36585,7 @@
           ]
         },
         {
+          "description": "Of the active runs; null without one.",
           "minimum": 0,
           "name": "latest_heartbeat_age_seconds",
           "required": true,
@@ -37036,7 +37042,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "b46fbb8129e2818d58619e6583f438a3386fd2cbb306cfeff2108c6db9462a35",
+  "models_hash": "36e1cff9c420ece16478b33cecd74a82951cd5751fbfff9cb687480db1ba3b11",
   "protocol": {
     "min": 1,
     "version": 1
@@ -103347,7 +103353,7 @@
       "client_timeout_ms": 15000,
       "command": "stats.vault.sync.runs",
       "confirmations": [],
-      "description": "A vault's recorded sync runs, the newest first (in the order they were recorded): when, how long, how each ended, its counts and its error. At most `limit` of them; for older ones ask again with before_id = next_before. Runs are kept up to 30 days (sync.event_audit_retention_days), and a busy server keeps fewer because of sync.event_audit_max_entries. Needs vault ownership or the admin vault View/ViewStats permission on the vault.",
+      "description": "A vault's recorded sync runs, the newest first (in the order they were recorded): when, how long, how each ended, its counts and its error. At most `limit` of them; for older ones ask again with before_id = next_before. Runs are kept for sync.event_audit_retention_days (30); of those that succeeded, only the newest sync.event_audit_max_entries of all vaults. One that the server's stop cut short is cancelled, with that as its stall_reason. Needs vault ownership or the admin vault View/ViewStats permission on the vault.",
       "effect": "read",
       "input": "payload",
       "operation": null,
@@ -116081,5 +116087,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "a76c19a77e1e793feff42b6af71f1d59039eb61a83685c828a4e4740d1d25f47"
+  "ws_hash": "e68ad689b3ef55f36adb22006e7ea7910876e5ee1c0e3a3df6d8b2b3dad4dee7"
 }

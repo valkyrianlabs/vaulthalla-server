@@ -32,12 +32,13 @@ void vh::db::Connection::initPreparedSyncStats() const {
             SELECT *
             FROM sync_event
             WHERE vault_id = $1
-            ORDER BY timestamp_begin DESC
+            ORDER BY timestamp_begin DESC, id DESC
             LIMIT 1;
         )SQL"
     );
 
-    // Runs stored by older servers hold '' where there was no error (#698).
+    // Runs stored by older servers hold '' where there was no error (#698). A cancelled one's stall_reason says who ended it
+    // (Event::closeInterrupted): no error.
     conn_->prepare("sync_stats.last_error",
         R"SQL(
             SELECT
@@ -47,29 +48,51 @@ void vh::db::Connection::initPreparedSyncStats() const {
                 error_message
             FROM sync_event
             WHERE vault_id = $1
+              AND status <> 'cancelled'
               AND (
                     status = 'error'
                     OR NULLIF(error_code, '') IS NOT NULL
                     OR NULLIF(error_message, '') IS NOT NULL
                     OR NULLIF(stall_reason, '') IS NOT NULL
                   )
-            ORDER BY timestamp_begin DESC
+            ORDER BY timestamp_begin DESC, id DESC
             LIMIT 1;
         )SQL"
     );
 
+    // `stalled` is how a run ended, so it is not active. Counted are the runs that stalled since their bucket last had one that
+    // succeeded or failed: none, once a later run did. One the server's stop cut short (cancelled) says nothing about it. Runs of a
+    // bucket that is gone are the vault's own, and a paused bucket has no later run to wait for.
     conn_->prepare("sync_stats.active_summary",
         R"SQL(
+            WITH settled AS (
+                SELECT DISTINCT ON (remote_id) remote_id, timestamp_begin, id
+                FROM sync_event
+                WHERE vault_id = $1 AND status IN ('success', 'error')
+                ORDER BY remote_id, timestamp_begin DESC, id DESC
+            )
             SELECT
-                COUNT(*) FILTER (WHERE status IN ('pending', 'running', 'stalled')) AS active_run_count,
+                COUNT(*) FILTER (WHERE status IN ('pending', 'running')) AS active_run_count,
                 COUNT(*) FILTER (WHERE status = 'pending') AS pending_run_count,
                 COUNT(*) FILTER (WHERE status = 'running') AS running_run_count,
-                COUNT(*) FILTER (WHERE status = 'stalled') AS stalled_run_count,
+                (
+                    SELECT COUNT(*)
+                    FROM sync_event s
+                    WHERE s.vault_id = $1
+                      AND s.status = 'stalled'
+                      AND NOT EXISTS (SELECT 1 FROM vault_remote r WHERE r.id = s.remote_id AND r.state = 'paused')
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM settled
+                          WHERE (s.remote_id IS NULL OR settled.remote_id = s.remote_id)
+                            AND (settled.timestamp_begin, settled.id) > (s.timestamp_begin, s.id)
+                      )
+                ) AS stalled_run_count,
                 EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(timestamp_begin) FILTER (
-                    WHERE status IN ('pending', 'running', 'stalled')
+                    WHERE status IN ('pending', 'running')
                 ))) AS oldest_active_age_seconds,
                 EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MAX(heartbeat_at) FILTER (
-                    WHERE status IN ('pending', 'running', 'stalled') AND heartbeat_at IS NOT NULL
+                    WHERE status IN ('pending', 'running')
                 ))) AS latest_heartbeat_age_seconds
             FROM sync_event
             WHERE vault_id = $1;

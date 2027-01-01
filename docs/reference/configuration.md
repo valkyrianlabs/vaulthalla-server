@@ -497,13 +497,13 @@ The tamper-evident audit trail in the database ([Audit Trail](/admin/audit-trail
 
 ## Sync Audit Retention
 
-Sync event audit settings control how long sync event details are retained:
+Sync event audit settings control how long a server keeps its sync runs:
 
 ::docs-table[Sync audit retention]{#sync-audit-keys kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `sync.event_audit_retention_days` | `30` | Days sync events and conflicts are kept, at least 7. |
-| `sync.event_audit_max_entries` | `5000` | Sync events and conflicts kept at most, at least 1000. |
+| `sync.event_audit_retention_days` | `30` | Days sync runs are kept, at least 7. |
+| `sync.event_audit_max_entries` | `5000` | How many runs that succeeded are kept, the newest of all vaults, at least 1000. Runs that ended any other way, and the last success of each vault and bucket, stay for the days above. |
 
 Short retention reduces database growth but can remove useful sync troubleshooting context.
 
