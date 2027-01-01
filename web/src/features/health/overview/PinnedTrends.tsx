@@ -9,7 +9,7 @@ import { TimeSeriesChart } from '@/features/health/charts'
 import { formatUnit } from '@/features/health/units'
 import { PIN_LIMIT } from '@/features/health/overview/pins'
 import { usePins } from '@/features/health/overview/usePins'
-import type { DayTrends } from '@/features/health/trends/series'
+import { readingOf, type DayTrends } from '@/features/health/trends/series'
 import { useHealth } from '@/features/health/state'
 import { RollingText } from '@/features/health/overview/RollingText'
 
@@ -35,7 +35,7 @@ const Pinned = ({ id, trends, pending, onUnpin }: { id: string; trends: DayTrend
               label
             )}
           </h3>
-          <p className="mt-0.5 h-7 text-lg font-semibold text-fg">{last && trend ? <RollingText text={formatUnit(last.v, trend.unit)} /> : null}</p>
+          <p className="mt-0.5 h-7 text-lg font-semibold text-fg">{last && trend ? <RollingText text={formatUnit(readingOf(trend), trend.unit)} /> : null}</p>
         </div>
         <IconButton label={`Unpin ${label}`} icon={XmarkIcon} size="icon-sm" tooltip={false} className="-mr-2" onClick={onUnpin} />
       </div>
@@ -44,7 +44,7 @@ const Pinned = ({ id, trends, pending, onUnpin }: { id: string; trends: DayTrend
       ) : (
         // The name above is the way in for the keyboard; a click on the chart is a shortcut to the same.
         <div className={trend && 'cursor-zoom-in'} onClick={() => trend && explore(id)}>
-          <TimeSeriesChart points={trend?.points ?? []} unit={trend?.unit ?? ''} height={120} label={`${label}, last 24 hours`} name={label} draw />
+          <TimeSeriesChart points={trend?.points ?? []} unit={trend?.unit ?? ''} height={120} label={`${label}, last 24 hours`} name={label} bars={trend?.counts} draw />
         </div>
       )}
     </li>

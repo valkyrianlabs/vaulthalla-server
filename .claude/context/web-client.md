@@ -179,6 +179,14 @@
   metric has a chart of its own under the same crosshair. Marks come from `health.events.list` (capability `health.evidence`), which
   the server audits per call: asked once per range when somebody opens the explorer, never polled. Without it, the open
   findings' `opened_at` is marked.
+- **Drill-down** (capability `health.drilldown`): a point with `min`/`max` gets a band (`trends/band.ts`; only between points that have
+  one); `operations_failed` is a count (`Trend.counts`, `COUNTS` in `series.ts`): `parseTrends` adds it up in steps (`binned`), every chart
+  draws bars and its number is the sum (`readingOf`). `charts.tsx` is in `/health`'s first load: what only the explorer draws is in
+  `trends/marks.tsx`, through the chart's `behind` and `over`. A `sync_failed` event with a `run_id` is marked on every trend and links
+  to `/vaults/<id>/sync?run=<run_id>`. A finding's subject with `record_id` links to `/health/activity#failure-<source>-<id>`.
+- **Sync runs** (`features/vaults/sync/runs`, lazy, same capability): the strip on a vault's Sync tab (local vaults, too) from
+  `stats.vault.sync.runs`, 50 a page, `?run=<id>` opens one. `model.ts` says what a run reads as: running or pending without a sign of life
+  for five minutes is "No sign of life". Tests: `sync-runs.spec.ts`.
 - **Living header** (`overview/LivingGate.tsx`, lazy after idle; `gateLight.ts` has the states and the shader): WebGL light over
   `midnight-gate.webp`, whose ring position the shader knows: new art needs new numbers there. At most 30 pictures a second at
   one pixel per CSS pixel; none while scrolling, folded, hidden, unreachable or under reduced motion (`data-living`). Tests of

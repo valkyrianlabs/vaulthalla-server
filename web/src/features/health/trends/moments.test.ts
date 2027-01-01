@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { historyOf, type Known } from './moments.ts'
+import { grouped, historyOf, runHref, type Known } from './moments.ts'
 
 const fuse = { source: 'system.fuse' }
 const known = (over: Partial<Known> = {}): Known => ({ class: 'system.fuse.error_rate_high', subject: '', card_id: 'system.fuse', severity: 'error', title: 'Files fail', opened_at: 50, ...over })
@@ -40,4 +40,14 @@ test('a server without the list still tells what is open now', () => {
 test('the catalog knows a class’s card better than its name; both caches are the caches', () => {
   const cards = new Map([['odd.class', 'system.http_cache']])
   assert.equal(historyOf({ source: 'system.cache' }, [0, 10], { events: [event('finding_opened', 5, { class: 'odd.class' })] }, [], cards).moments.length, 1)
+})
+
+test('a failed sync is told for every metric, with its run; a server that doesn’t name the run tells none', () => {
+  const sync = (at: number, run_id: number | null, vault_id = 4) => event('sync_failed', at, { class: null, vault_id, vault_name: vault_id === 4 ? 'Photos' : null, run_id })
+  const h = historyOf({ source: 'system.db' }, [100, 200], { events: [sync(170, 9), sync(160, 8), sync(150, 7, 5), sync(140, 6), sync(130, null), sync(50, 5)] }, [], none)
+  assert.deepEqual(h.moments.map(m => m.run?.id), [6, 7, 8, 9])
+  assert.equal(runHref(h.moments[0].run!), '/vaults/4/sync?run=6')
+  assert.deepEqual(h.open, [])
+  // One after another is one line, at the newest.
+  assert.deepEqual(grouped(h.moments).map(m => [m.title, m.run?.id, m.at]), [['A sync of Photos failed', 6, 140], ['A sync of vault 5 failed', 7, 150], ['2 syncs of Photos failed', 9, 170]])
 })

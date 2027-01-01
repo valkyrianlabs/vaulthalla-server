@@ -20,6 +20,7 @@ export function ActivityPage() {
   return (
     <PartPage href="/health/activity">
       <Disclosure
+        id="failure"
         title="Failed and cancelled operations"
         // They are what the finding is about.
         open={lists?.attention.some(f => f.class === 'system.operations.failed_recent')}

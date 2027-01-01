@@ -1,0 +1,3 @@
+- Web: a strip of a vault's sync runs on its Sync & cost tab, with details (`?run=`) and older runs by page
+- Web: trend explorer with a min-max band, bars for failed operations, and failed syncs that open their run
+- Web: failed operations in a finding's details link to their record on the Activity page

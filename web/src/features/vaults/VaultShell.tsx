@@ -112,7 +112,7 @@ const SyncNowButton = ({ vault }: { vault: VaultDetail }) => {
     try {
       const res = await api.send('storage.vault.sync', { id: vault.id })
       notify.success(res.status === 'rerun_queued' ? 'A sync is already running; another run is queued' : 'Sync started')
-      void invalidate('stats.vault.sync', 'stats.vault')
+      void invalidate('stats.vault.sync', 'stats.vault', 'stats.vault.sync.runs')
     } catch (error) {
       notify.error(error, 'Could not start a sync')
     } finally {

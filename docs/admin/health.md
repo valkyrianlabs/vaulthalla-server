@@ -30,6 +30,8 @@ findings, worst first, with **Acknowledge**, **Silence…** and a link to the pa
 is about, since when, and a chart of the last 24 hours. Silences are folded away at the end of the page, with **Turn back on**.
 Below the findings, one row each shows how Runtime, Filesystem, Storage, Database, Operations, Sync and Cost are doing.
 The page of each part repeats its findings with the values behind them. Select any trend to see it over up to 30 days.
+From a finding about failed operations, each failure named leads to its record; a failed sync marked on a trend leads to its run on the
+vault's **Sync & cost** tab.
 
 :::toc[On this page]{depth="2" theme="compact"}
 :::

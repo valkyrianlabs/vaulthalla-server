@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test'
-import { DETAILS, EVENTS, TRASH } from './healthDetails'
+import { DETAILS, EVENTS, RUN_EVENTS, TRASH } from './healthDetails'
 import { NOW, scriptWs, type Answer, type Frame } from './scriptedWs'
 
 // A scripted server for the Health pages: its cards, trends, findings, detail readings and events. health.spec.ts proves the
@@ -75,6 +75,28 @@ const series = (hours: number) =>
     ['storage_vaults_total', 'Vaults', 'count', 'system.storage', wave(hours, 13, 0, 20)],
   ].map(([key, label, unit, snapshot_type, points]) => ({ key, label, unit, snapshot_type, points }))
 
+// What capability health.drilldown adds: the range behind each value, except where the rollups didn't keep it (the first eight
+// hours of a day here), and how many operations failed in each point's time, a total without a range.
+type Point = { created_at: number; value: number }
+const ranged = (points: Point[], unit: unknown) =>
+  points.map((p, i) => {
+    const kept = p.created_at > NOW - 16 * 3600
+    const [down, up] = [0.75 - (i % 7) * 0.05, 1.3 + (i % 5) * 0.12]
+    const whole = (n: number) => (unit === 'count' ? Math.round(n) : n)
+    return { ...p, min: kept ? whole(p.value * down) : null, avg: kept ? p.value : null, max: kept ? whole(p.value * up) : null }
+  })
+const FAILED_AT: [number, number][] = [[2.1, 3], [2.1, 1], [6.4, 2], [15, 1]]
+const drilldownSeries = (hours: number) => [
+  ...series(hours).map(s => ({ ...s, points: ranged(s.points as Point[], s.unit) })),
+  {
+    key: 'operations_failed', label: 'Failed operations', unit: 'count', snapshot_type: 'system.operations',
+    points: wave(hours, 0, 0, 1).map(p => ({
+      created_at: p.created_at, min: null, avg: null, max: null,
+      value: FAILED_AT.reduce((n, [ago, failed]) => (p.created_at >= NOW - ago * 3600 && p.created_at - (hours <= 168 ? 300 : 3600) < NOW - ago * 3600 ? n + failed : n), 0),
+    })),
+  },
+]
+
 export const remedy = (href: string, label: string) => ({ id: 'open', label, kind: 'open', href, command: null, payload: null, effect: null })
 export const mark = (cls: string, over: Obj = {}) => ({ class: cls, subject: '', state: 'acknowledged', severity: 'error', set_by: 1, set_by_name: 'cooper', set_at: NOW - 600, expires_at: null, note: null, ...over })
 export const finding = (cls: string, over: Obj = {}) => ({
@@ -103,6 +125,30 @@ export const fuse = finding(FUSE, {
     try: ['Look at the vault named above first.', 'Read the log for the first error.'],
   },
 })
+// What failed, each with its record (health.drilldown). The last one is older than the list of the latest failures reaches.
+export const failures = finding('system.operations.failed_recent', {
+  class_title: 'Operations failed in the last day',
+  message: '3 operation(s) or upload(s) failed in the last 24 hours.',
+  metric_key: 'failed_24h',
+  opened_at: NOW - 6 * 3600,
+  evidence: [{ rule: 'operations.failed', label: 'Failed operations and uploads', metric_key: 'failed_24h', value: 3, unit: 'count', comparison: 'gt', threshold: 0, window_seconds: 86_400, observed_at: NOW, text: '' }],
+  subjects: [
+    { kind: 'operation', id: 'operation', name: 'move', reason: 'failed', detail: 'The destination already has a file with this name', at: NOW - 2.1 * 3600, record_id: '412' },
+    { kind: 'operation', id: 'share_upload', name: 'upload', reason: 'failed', detail: 'The visitor’s connection was lost', at: NOW - 6.4 * 3600, record_id: '9f1c' },
+    { kind: 'operation', id: 'operation', name: 'copy', reason: 'failed', detail: 'No space left on device', at: NOW - 15 * 3600, record_id: '377' },
+  ],
+})
+export const RECENT = {
+  'stats.system.operations': {
+    ...DETAILS['stats.system.operations'],
+    failed_operations_24h: 3,
+    recent_operation_errors: [
+      { source: 'operation', id: '415', operation: 'copy', status: 'cancelled', target: '', path: '/Family tapes/1994/Christmas morning.mkv', error: null, occurred_at: NOW - 3600 },
+      { source: 'operation', id: '412', operation: 'move', status: 'error', target: '', path: '/Photos/2026/12/IMG_4410.HEIC', error: 'The destination already has a file with this name', occurred_at: NOW - Math.round(2.1 * 3600) },
+      { source: 'share_upload', id: '9f1c', operation: 'upload', status: 'error', target: '', path: '/Inbox/scan.pdf', error: 'The visitor’s connection was lost', occurred_at: NOW - Math.round(6.4 * 3600) },
+    ],
+  },
+}
 export const database = finding('system.db.pool_saturated', { class_title: 'Database pool is full', message: 'All 16 database connections are in use.', metric_key: 'connections', state: 'acknowledged', mark: mark('system.db.pool_saturated', { note: 'Looking at it after the backup.' }), remedies: [remedy('/health/runtime#connections', 'Open connections')] })
 export const syncFailing = finding('system.storage.sync_failing', { class_title: 'A vault is not syncing', message: 'Photos hasn’t reached its bucket since this morning.', opened_at: NOW - 4 * 3600, remedies: [remedy('/vaults/4', 'Open the vault')] })
 export const queue = finding('system.operations.stalled', { class_title: 'Operations are stuck', message: '4 file operations haven’t moved for 20 minutes.', opened_at: NOW - 1500, metric_key: 'stalled' })
@@ -121,11 +167,13 @@ interface State {
   trends: boolean
   // Whether this server has health.events.list.
   events: boolean
+  // Whether it has capability health.drilldown.
+  drilldown: boolean
   details: Record<string, Obj>
 }
 
 export const start = async (page: Page, role: string[], over: Partial<State> = {}, path = '/health') => {
-  const state: State = { findings: [], silences: [], sessions: 6, layout: {}, down: false, hold: false, trends: true, events: true, details: {}, ...over }
+  const state: State = { findings: [], silences: [], sessions: 6, layout: {}, down: false, hold: false, trends: true, events: true, drilldown: false, details: {}, ...over }
   const sockets: { push: (command: string, data: unknown) => void; close: () => void }[] = []
   const manage = role.includes('admin.stats.manage')
 
@@ -146,7 +194,7 @@ export const start = async (page: Page, role: string[], over: Partial<State> = {
     const p = frame.payload ?? {}
     switch (frame.command) {
       case 'meta.hello':
-        return { data: { server: { name: 'vaulthalla', version: '1.45.0' }, protocol: { version: 3, min: 1, max: 3 }, capabilities: ['health.findings', 'health.push', ...(state.events ? ['health.evidence'] : [])], commands: [], contract: { contract_version: 3, contract_hash: 'x', ws_hash: 'x', models_hash: 'x' } } }
+        return { data: { server: { name: 'vaulthalla', version: '1.45.0' }, protocol: { version: 3, min: 1, max: 3 }, capabilities: ['health.findings', 'health.push', ...(state.events ? ['health.evidence'] : []), ...(state.drilldown ? ['health.drilldown'] : [])], commands: [], contract: { contract_version: 3, contract_hash: 'x', ws_hash: 'x', models_hash: 'x' } } }
       case 'health.subscribe':
         return { data: { revision: 1 } }
       case 'health.unsubscribe':
@@ -162,10 +210,10 @@ export const start = async (page: Page, role: string[], over: Partial<State> = {
       }
       case 'stats.system.trends':
         if (state.hold) return { hold: true }
-        return state.trends ? { data: { stats: { window_hours: Number(p.window_hours), checked_at: NOW, series: series(Number(p.window_hours)) } } } : { error: 'No snapshots', code: 'unavailable' }
+        return state.trends ? { data: { stats: { window_hours: Number(p.window_hours), checked_at: NOW, series: (state.drilldown ? drilldownSeries : series)(Number(p.window_hours)) } } } : { error: 'No snapshots', code: 'unavailable' }
       case 'health.events.list': {
         if (!state.events) return { error: 'Unknown command', code: 'invalid' }
-        const events = EVENTS.filter(e => e.at >= Number(p.since) && e.at < Number(p.until))
+        const events = (state.drilldown ? RUN_EVENTS : EVENTS).filter(e => e.at >= Number(p.since) && e.at < Number(p.until))
         return { data: { events, since: p.since, until: p.until, limit: p.limit, truncated: false, omitted: [] } }
       }
       case 'trash.server.get':

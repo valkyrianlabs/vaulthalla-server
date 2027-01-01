@@ -131,16 +131,16 @@ export const PartPage = ({ href, before, first, children }: { href: string; befo
 export { Tile }
 
 // A section that is folded until somebody wants it: it says what is in it and how much, and asks the server only once it is open.
-// A link to its id opens it.
+// A link to its id opens it, and so does one to something in it (`<id>-…`).
 export const Disclosure = ({ id, title, summary, open: wanted = false, children }: { id?: string; title: string; summary?: string | null; open?: boolean; children: React.ReactNode }) => {
   const own = useId()
   const hash = useHash()
   const [chosen, setChosen] = useState<boolean | null>(null)
-  const linked = id !== undefined && hash === id
+  const linked = id !== undefined && (hash === id || hash.startsWith(`${id}-`))
   // Following the link again opens it again.
   useEffect(() => {
     if (linked) setChosen(true)
-  }, [linked])
+  }, [linked, hash])
   const open = chosen ?? (linked || wanted)
   return (
     <section id={id} data-testid="health-disclosure" data-open={open} className="scroll-mt-32 border-b border-line">

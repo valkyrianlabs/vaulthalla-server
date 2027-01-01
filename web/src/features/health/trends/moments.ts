@@ -7,7 +7,7 @@ const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
 
-export type MomentKind = 'opened' | 'changed' | 'cleared' | 'started'
+export type MomentKind = 'opened' | 'changed' | 'cleared' | 'started' | 'sync_failed'
 
 export interface Moment {
   kind: MomentKind
@@ -16,6 +16,8 @@ export interface Moment {
   severity: 'warning' | 'error' | null
   // The finding it is about.
   finding: string | null
+  // The run of a sync that failed (capability health.drilldown).
+  run?: { vault: number; id: number; name: string }
 }
 
 // The time a finding was open, inside the window.
@@ -46,7 +48,24 @@ const KIND: Record<string, MomentKind> = {
   finding_cleared: 'cleared',
   server_started: 'started',
   version_changed: 'started',
+  sync_failed: 'sync_failed',
 }
+
+const failedSyncs = (name: string, times: number) => (times === 1 ? `A sync of ${name} failed` : `${times} syncs of ${name} failed`)
+
+// For a list: syncs of one vault that failed one after another are one line, which stands at the newest and leads to its run.
+export const grouped = (moments: Moment[]): (Moment & { times: number })[] => {
+  const out: (Moment & { times: number })[] = []
+  for (const m of moments) {
+    const before = out[out.length - 1]
+    const times = before?.run && m.run && before.run.vault === m.run.vault ? before.times + 1 : 1
+    if (times > 1) out.pop()
+    out.push({ ...m, times, title: m.run ? failedSyncs(m.run.name, times) : m.title })
+  }
+  return out
+}
+
+export const runHref = (run: NonNullable<Moment['run']>) => `/vaults/${run.vault}/sync?run=${run.id}`
 
 export interface History {
   moments: Moment[]
@@ -68,7 +87,7 @@ export const historyOf = (trend: Pick<Trend, 'source'>, [from, to]: [number, num
   }
   const answer = obj(events)
   const list = (Array.isArray(answer.events) ? answer.events.map(obj) : [])
-    .map(e => ({ kind: KIND[str(e.kind) ?? ''], at: num(e.at), cls: str(e.class), subject: str(e.subject) ?? '', title: str(e.title), openedAt: num(e.opened_at), severity: severityOf(e.severity), version: str(e.version), raw: str(e.kind) }))
+    .map(e => ({ kind: KIND[str(e.kind) ?? ''], at: num(e.at), cls: str(e.class), subject: str(e.subject) ?? '', title: str(e.title), openedAt: num(e.opened_at), severity: severityOf(e.severity), version: str(e.version), raw: str(e.kind), vault: num(e.vault_id), vaultName: str(e.vault_name), run: num(e.run_id) }))
     .filter((e): e is typeof e & { at: number } => e.at !== null && !!e.kind)
     .sort((a, b) => a.at - b.at)
   const moments: Moment[] = []
@@ -79,6 +98,13 @@ export const historyOf = (trend: Pick<Trend, 'source'>, [from, to]: [number, num
     if (e.kind === 'started') {
       if (e.at < from || e.at > to) continue
       moments.push({ kind: 'started', at: e.at, title: e.raw === 'version_changed' && e.version ? `The server started with version ${e.version}` : 'The server started', severity: null, finding: null })
+      continue
+    }
+    if (e.kind === 'sync_failed') {
+      // Near in time, whatever the metric is. Without its run there is nothing to open.
+      if (e.run === null || e.vault === null || e.at < from || e.at > to) continue
+      const name = e.vaultName ?? `vault ${e.vault}`
+      moments.push({ kind: 'sync_failed', at: e.at, title: failedSyncs(name, 1), severity: 'error', finding: null, run: { vault: e.vault, id: e.run, name } })
       continue
     }
     if (!e.cls || !about(trend, cardOf(e.cls, cards))) continue
