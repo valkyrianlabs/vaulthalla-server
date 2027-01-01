@@ -189,8 +189,7 @@ for (const [state, over] of [['well', {}], ['failing', { stats: FAILING, finding
         await page.waitForTimeout(1_200)
         const moved = await shifted(page)
         test.info().annotations.push({ type: 'layout shift', description: `${state} ${path} ${width}: ${moved.toFixed(4)}` })
-        // A failing sync puts a line into the vault's header, which pushes its own tabs down on a phone: that is the header's.
-        expect(moved).toBeLessThan(state === 'failing' && width === 390 ? 0.03 : 0.02)
+        expect(moved).toBeLessThan(0.02)
       })
 
 test('the places stand where the rows will, before anything is known', async ({ page }) => {
