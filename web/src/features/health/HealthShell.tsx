@@ -1,6 +1,6 @@
 'use client'
 
-import React, { Suspense, useEffect, useRef, useState } from 'react'
+import React, { Suspense, useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { usePathname, useSearchParams } from 'next/navigation'
 import { LinkTabs, type LinkTab } from '@/components/ui/Tabs'
@@ -10,11 +10,11 @@ import { ChartLineIcon, DatabaseIcon, FolderTreeIcon, GaugeHighIcon, HardDriveIc
 import { useHello } from '@/lib/hello'
 import { STATS_VIEW, useCan } from '@/lib/permissions'
 import { WsError } from '@/lib/ws/errors'
+import { hrefWith, originOf, useStep, type Origin } from '@/features/health/beside'
 import { useHealthPush } from '@/features/health/findings/push'
 import { useFindingActions } from '@/features/health/findings/useFindingActions'
 import { useHashAnchor } from '@/features/health/hooks'
 import { Header } from '@/features/health/overview/Header'
-import type { Origin } from '@/features/health/overview/Inspector'
 import { keyOf } from '@/features/health/overview/resolved'
 import { uptimeText } from '@/features/health/model'
 import { pageAt } from '@/features/health/pages'
@@ -34,31 +34,6 @@ const TABS: LinkTab[] = [
   { href: '/health/activity', label: 'Activity', icon: ChartLineIcon },
 ]
 
-// Something the address opens above the page (?finding=, ?trend=). Opening it is a step Back undoes; closing takes that step back,
-// or only changes the address when the page was opened by the link itself.
-const useStep = () => {
-  const stepped = useRef(false)
-  return {
-    open: (href: string) => {
-      stepped.current = true
-      window.history.pushState(null, '', href)
-    },
-    change: (href: string) => window.history.replaceState(null, '', href),
-    close: (href: string) => {
-      if (stepped.current) window.history.back()
-      else window.history.replaceState(null, '', href)
-      stepped.current = false
-    },
-  }
-}
-
-const findingHref = (key: string | null) => {
-  const url = new URL(window.location.href)
-  if (key === null) url.searchParams.delete('finding')
-  else url.searchParams.set('finding', key)
-  return url.toString()
-}
-
 const Frame = ({ children }: { children: React.ReactNode }) => {
   const page = pageAt(usePathname() ?? '')
   const params = useSearchParams()
@@ -74,6 +49,8 @@ const Frame = ({ children }: { children: React.ReactNode }) => {
   const inspecting = inspected !== null && state.health !== undefined
   const raised = state.health?.findings.find(f => keyOf(f) === inspected)
 
+  const explore = (key: string) => trend.open(explorerHref(window.location.href, { trend: key, range: DEFAULT_RANGE, with: null }))
+
   // The panel is a chunk of its own; with something to inspect it is fetched before anybody asks.
   const some = Boolean(state.lists?.attention.length)
   useEffect(() => {
@@ -86,10 +63,10 @@ const Frame = ({ children }: { children: React.ReactNode }) => {
         ...state,
         actions,
         inspect: (f, title) => {
-          setOrigin(title && { rect: title.getBoundingClientRect(), fontSize: Number.parseFloat(getComputedStyle(title).fontSize), opener: title.closest('button') })
-          finding.open(findingHref(keyOf(f)))
+          setOrigin(originOf(title))
+          finding.open(hrefWith('finding', keyOf(f)))
         },
-        explore: key => trend.open(explorerHref(window.location.href, { trend: key, range: DEFAULT_RANGE, with: null })),
+        explore,
       }}>
       <div className="first:-mt-6">
         <div inert={inspecting}>
@@ -120,10 +97,11 @@ const Frame = ({ children }: { children: React.ReactNode }) => {
             trends={state.trends}
             trendsPending={state.trendsPending}
             actions={actions}
+            explore={explore}
             origin={origin}
             onClose={() => {
               setOrigin(null)
-              finding.close(findingHref(null))
+              finding.close(hrefWith('finding', null))
             }}
           />
         ) : null}

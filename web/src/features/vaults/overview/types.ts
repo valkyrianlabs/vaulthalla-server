@@ -22,8 +22,28 @@ export interface VaultStatsPayload {
   capacity?: CapacityStats | null
 }
 
+// This vault's entry of stats.vault.storage.
+export interface StorageStats {
+  type?: S
+  active?: boolean | null
+  backend_status?: S
+  bucket?: S
+  vault_size_bytes?: N
+  quota_bytes?: N
+  free_space_bytes?: N
+  cache_size_bytes?: N
+  min_free_space_ok?: boolean | null
+  provider_latency_avg_ms?: N
+  provider_latency_max_ms?: N
+  provider_errors_total?: N
+  provider_ops_total?: N
+  last_provider_error?: S
+  last_provider_success_at?: When
+}
+
 export interface SyncHealthStats {
   overall_status?: S
+  latest_event?: { status?: S } | null
   current_state?: S
   sync_enabled?: boolean | null
   sync_interval_seconds?: N
@@ -155,6 +175,7 @@ export interface OperationStats {
   pending_operations?: N
   in_progress_operations?: N
   stalled_operations?: N
+  stale_threshold_seconds?: N
   failed_operations_24h?: N
   cancelled_operations_24h?: N
   active_share_uploads?: N
@@ -202,23 +223,4 @@ export interface PricingStats {
   unacknowledged_notifications?: N
   blocked_syncs_24h?: N
   pending_overrides?: N
-}
-
-export interface TrendPoint {
-  created_at: number | string
-  value: number | null
-}
-
-export interface TrendSeries {
-  key: string
-  label: string
-  unit?: string
-  snapshot_type?: string
-  points: TrendPoint[]
-}
-
-export interface TrendsStats {
-  window_hours?: N
-  series?: TrendSeries[] | null
-  checked_at?: When
 }

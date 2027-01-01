@@ -8,7 +8,7 @@ import { StatusIcon } from '@/components/ui/StatusIcon'
 import { HEALTH_TONE } from '@/components/ui/healthState'
 import { CircleDottedIcon } from '@/components/ui/icons'
 import { reducedMotion } from '@/components/ui/arrive'
-import { usePageVisible } from '@/features/health/hooks'
+import { LiveMarker } from '@/features/health/overview/LiveMarker'
 import type { Headline } from '@/features/health/overview/checks'
 import Gate from '@/public/midnight-gate.webp'
 
@@ -67,22 +67,6 @@ const useSweep = (state: string | null, reachable: boolean) => {
     setSeen({ state, reachable, turn: seen.turn + (again || well ? 1 : 0) })
   }
   return seen.turn
-}
-
-// The page's one loop in the text: these readings are being kept up to date right now.
-const LiveMarker = ({ live, note }: { live: boolean; note: string | null }) => {
-  const visible = usePageVisible()
-  if (!live && !note) return null
-  return (
-    <span className="inline-flex items-center gap-2" data-testid="health-live" data-live={live}>
-      {live ? (
-        <span aria-hidden className="relative size-1.5 rounded-full bg-ok">
-          {visible ? <span className="absolute -inset-1 animate-live rounded-full border border-ok opacity-0" /> : null}
-        </span>
-      ) : null}
-      {live ? 'Live' : note}
-    </span>
-  )
 }
 
 export const Header = ({
