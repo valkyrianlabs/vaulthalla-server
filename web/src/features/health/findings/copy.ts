@@ -25,6 +25,7 @@ export const FINDINGS_COPY = {
   inspectorTitle: 'Finding details',
   close: 'Close',
   about: 'What it is about',
+  openFailure: (operation: string, when: string | null) => `${operation}${when ? `, ${when}` : ''}: show the failed operation`,
   causes: 'Common causes',
   whatYouCanDo: 'What you can do',
   onTheServer: 'In a terminal on the server',

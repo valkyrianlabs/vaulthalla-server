@@ -27,6 +27,8 @@ export interface Subject {
   name: string | null
   detail: string | null
   at: number | null
+  // The one record it is about (capability `health.drilldown`): for an operation, the row `id` names the table of.
+  recordId: string | null
 }
 
 export interface Explanation {
@@ -67,7 +69,7 @@ export const whyOf = (finding: object, entry?: object): Why => {
       }))
       .filter(e => e.label),
     subjects: list(raw.subjects)
-      .map(s => ({ kind: str(s.kind) ?? '', id: str(s.id) ?? '', name: str(s.name), detail: str(s.detail), at: num(s.at) }))
+      .map(s => ({ kind: str(s.kind) ?? '', id: str(s.id) ?? '', name: str(s.name), detail: str(s.detail), at: num(s.at), recordId: str(s.record_id) }))
       .filter(s => s.id || s.name),
     openedAt: num(raw.opened_at),
     openedOften: num(raw.opened_count_7d),
@@ -127,5 +129,11 @@ export const openText = (openedAt: number, now = Date.now()) => {
   return `Open since ${momentText(openedAt, now)}, ${seconds < 60 ? 'less than a minute' : formatDuration(Math.floor(seconds / 60) * 60)}`
 }
 
-export const subjectHref = (s: Subject) => (s.kind === 'vault' && /^\d+$/.test(s.id) ? `/vaults/${s.id}` : null)
+// The place of a failed operation in the list on the Activity page, whose section it opens.
+export const failureId = (source: string, id: string) => `failure-${source}-${id}`
+
+export const subjectHref = (s: Subject) =>
+  s.kind === 'vault' && /^\d+$/.test(s.id) ? `/vaults/${s.id}`
+  : s.kind === 'operation' && s.recordId ? `/health/activity#${encodeURIComponent(failureId(s.id, s.recordId))}`
+  : null
 export const subjectName = (s: Subject) => s.name ?? (s.kind === 'vault' ? `Vault ${s.id}` : s.id)

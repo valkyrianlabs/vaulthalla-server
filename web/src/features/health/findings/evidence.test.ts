@@ -42,3 +42,9 @@ test('a line for a terminal is a remedy to copy', () => {
     { label: 'Read the log', line: 'journalctl -u vaulthalla' },
   ])
 })
+
+test('an operation leads to its record where the server names one', () => {
+  const [known, old] = whyOf({ subjects: [{ kind: 'operation', id: 'share_upload', name: 'upload', record_id: '9f/1' }, { kind: 'operation', id: 'operation', name: 'copy' }] }).subjects
+  assert.equal(subjectHref(known), '/health/activity#failure-share_upload-9f%2F1')
+  assert.equal(subjectHref(old), null)
+})

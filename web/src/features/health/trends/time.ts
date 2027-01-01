@@ -4,6 +4,13 @@ import { sparkRuns } from '../../../components/ui/sparklineShape.ts'
 export interface Sample {
   t: number
   v: number
+  // The lowest, average and highest value in the point's time, where the server kept them.
+  min?: number | null
+  avg?: number | null
+  max?: number | null
+  // The time a count stands for.
+  from?: number
+  to?: number
 }
 
 const MINUTE = 60
@@ -39,6 +46,25 @@ export const timeTicks = (from: number, to: number, most: number): { at: number;
     for (let at = start; at < next && at <= to; at += step) if (at >= from) out.push({ at, day: at === start })
   }
   return out
+}
+
+// Counts in steps one can read as bars: half hours in a day, three hours in a week, half days in a month, each from the viewer's
+// midnight. A point's time ends at `t`. A step nobody recorded is left out, which is not the same as none.
+export const binned = (points: Sample[], until: number, hours: number): Sample[] => {
+  const step = hours <= 1 ? 5 * MINUTE : hours <= 24 ? 30 * MINUTE : hours <= 168 ? 3 * HOUR : 12 * HOUR
+  const start = until - hours * HOUR
+  const zero = midnight(start).getTime() / 1000
+  const bins = new Map<number, number>()
+  for (const p of points) {
+    const at = zero + Math.floor((p.t - 1 - zero) / step) * step
+    bins.set(at, (bins.get(at) ?? 0) + p.v)
+  }
+  return [...bins]
+    .sort(([a], [b]) => a - b)
+    .map(([at, v]) => {
+      const [from, to] = [Math.max(at, start), Math.min(at + step, until)]
+      return { t: (from + to) / 2, v, from, to }
+    })
 }
 
 export interface Gap {
@@ -78,9 +104,10 @@ export const summaryOf = (points: Sample[]): Summary | null =>
   points.length ?
     {
       last: points[points.length - 1],
-      lowest: points.reduce((a, b) => (b.v < a.v ? b : a)),
-      highest: points.reduce((a, b) => (b.v > a.v ? b : a)),
-      average: points.reduce((sum, p) => sum + p.v, 0) / points.length,
+      // Of everything measured, not only of the values the line goes through.
+      lowest: points.map(p => ({ t: p.t, v: p.min ?? p.v })).reduce((a, b) => (b.v < a.v ? b : a)),
+      highest: points.map(p => ({ t: p.t, v: p.max ?? p.v })).reduce((a, b) => (b.v > a.v ? b : a)),
+      average: points.reduce((sum, p) => sum + (p.avg ?? p.v), 0) / points.length,
       count: points.length,
     }
   : null

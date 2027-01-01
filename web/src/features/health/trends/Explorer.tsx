@@ -17,7 +17,7 @@ import { IconButton } from '@/components/ui/IconButton'
 import { Skeleton } from '@/components/ui/State'
 import { Segmented } from '@/components/ui/Tabs'
 import { ChevronRightIcon, CircleInfoIcon, PinIcon, XmarkIcon } from '@/components/ui/icons'
-import { MomentMark, TimeSeriesChart } from '@/features/health/charts'
+import { TimeSeriesChart, type Geometry } from '@/features/health/charts'
 import { formatExact, formatUnit } from '@/features/health/units'
 import { momentText, whyOf } from '@/features/health/findings/evidence'
 import { useTrends } from '@/features/health/hooks'
@@ -26,8 +26,10 @@ import { RollingText } from '@/features/health/overview/RollingText'
 import { usePins } from '@/features/health/overview/usePins'
 import { useHealth } from '@/features/health/state'
 import { RANGES, type Explored } from '@/features/health/trends/address'
-import { historyOf, type Known, type Moment } from '@/features/health/trends/moments'
-import { groupOf, groupTrends, type DayTrends, type Trend } from '@/features/health/trends/series'
+import { reachOf } from '@/features/health/trends/band'
+import { Band, MomentMark, Moments, OpenSpans } from '@/features/health/trends/marks'
+import { grouped, historyOf, runHref, type History, type Known, type Moment } from '@/features/health/trends/moments'
+import { groupOf, groupTrends, readingOf, type DayTrends, type Trend } from '@/features/health/trends/series'
 import { coverageOf, summaryOf } from '@/features/health/trends/time'
 
 const EVENTS = 'health.events.list'
@@ -71,19 +73,61 @@ const Pick = ({ id, label, value, none, trends, first, onChange }: { id: string;
   )
 }
 
+// One metric over the window with what is drawn around it: the range behind a line, or a bar for each count.
+const TrendChart = ({ trend, label, series, height, span, history, marked = false, at, onAt }: { trend: Trend; label: string; series: 1 | 2; height: number; span: [number, number]; history: History | undefined; marked?: boolean; at: number | null; onAt: (at: number | null) => void }) => {
+  const reach = useMemo(() => reachOf(trend.points), [trend.points])
+  return (
+    <TimeSeriesChart
+      points={trend.points}
+      unit={trend.unit}
+      name={trend.label}
+      label={label}
+      series={series}
+      height={height}
+      span={span}
+      bars={trend.counts}
+      reach={reach}
+      behind={(geometry: Geometry) => (
+        <>
+          <OpenSpans open={history?.open ?? []} geometry={geometry} />
+          {reach ? <Band points={trend.points} geometry={geometry} className={series === 1 ? 'text-series-1' : 'text-series-2'} /> : null}
+        </>
+      )}
+      over={marked ? geometry => <Moments moments={history?.moments ?? []} points={trend.points} geometry={geometry} /> : undefined}
+      at={at}
+      onAt={onAt}
+      draw
+    />
+  )
+}
+
+const numbersOf = (trend: Trend, summary: NonNullable<ReturnType<typeof summaryOf>>): [string, number, string][] => {
+  if (!trend.counts)
+    return [
+      ['Lowest', summary.lowest.v, momentText(summary.lowest.t)],
+      ['Average', summary.average, `of ${summary.count} readings`],
+      ['Highest', summary.highest.v, momentText(summary.highest.t)],
+    ]
+  const some = trend.points.filter(p => p.v > 0)
+  const most = some.length ? trend.points.find(p => p.t === summary.highest.t) : undefined
+  const last = some[some.length - 1]
+  const during = (p: typeof last) => `${momentText(p.from ?? p.t)} to ${momentText(p.to ?? p.t)}`
+  return [
+    ['Most in one bar', most?.v ?? 0, most ? during(most) : 'none in this time'],
+    ['Bars with failures', some.length, `of ${summary.count}`],
+    ['Most recent', last?.v ?? 0, last ? during(last) : 'none in this time'],
+  ]
+}
+
 const Numbers = ({ trend }: { trend: Trend }) => {
   const summary = summaryOf(trend.points)
   if (!summary) return null
   return (
     <dl className="grid grid-cols-3 divide-x divide-line border-y border-line text-sm" data-testid="explorer-numbers">
-      {[
-        ['Lowest', summary.lowest.v, momentText(summary.lowest.t)],
-        ['Average', summary.average, `of ${summary.count} readings`],
-        ['Highest', summary.highest.v, momentText(summary.highest.t)],
-      ].map(([label, value, when]) => (
+      {numbersOf(trend, summary).map(([label, value, when]) => (
         <div key={label} className="min-w-0 px-3 py-2.5 first:pl-0 sm:px-4">
           <dt className="text-xs text-fg-subtle">{label}</dt>
-          <dd className="mt-0.5 font-semibold text-fg tabular">{formatUnit(value as number, trend.unit)}</dd>
+          <dd className="mt-0.5 font-semibold text-fg tabular">{formatUnit(value, trend.unit)}</dd>
           <dd className="text-xs text-fg-subtle tabular">{when}</dd>
         </div>
       ))}
@@ -91,13 +135,14 @@ const Numbers = ({ trend }: { trend: Trend }) => {
   )
 }
 
-const WHAT: Record<Moment['kind'], string> = { opened: 'opened', changed: 'changed', cleared: 'cleared', started: '' }
+const WHAT: Record<Moment['kind'], string> = { opened: 'opened', changed: 'changed', cleared: 'cleared', started: '', sync_failed: '' }
 
 const Happened = ({ moments, open, onAt }: { moments: Moment[]; open: Set<string>; onAt: (at: number | null) => void }) => (
   <section>
     <h3 className="mb-1 text-sm font-medium text-fg">What happened</h3>
     <ul className="max-h-44 overflow-y-auto scrollbar-thin" data-testid="explorer-moments">
-      {[...moments].reverse().map((m, i) => {
+      {grouped(moments).reverse().map((m, i) => {
+        const href = m.run ? runHref(m.run) : m.finding && open.has(m.finding) ? `/health?finding=${encodeURIComponent(m.finding)}` : null
         const body = (
           <>
             <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden className="shrink-0">
@@ -118,8 +163,8 @@ const Happened = ({ moments, open, onAt }: { moments: Moment[]; open: Set<string
         const row = 'flex min-h-9 items-center gap-2.5 rounded-control px-1 py-1 text-sm'
         return (
           <li key={`${m.kind}-${m.at}-${i}`} onPointerEnter={() => onAt(m.at)} onPointerLeave={() => onAt(null)}>
-            {m.finding && open.has(m.finding) ? (
-              <Link href={`/health?finding=${encodeURIComponent(m.finding)}`} className={cn(row, 'transition-colors hover:bg-surface-2')}>
+            {href ? (
+              <Link href={href} className={cn(row, 'transition-colors hover:bg-surface-2')}>
                 {body}
                 <ChevronRightIcon aria-hidden className="size-3 shrink-0 text-fg-subtle" />
               </Link>
@@ -159,7 +204,9 @@ const Body = ({ explored, trends, trend, stale, onChange }: { explored: Explored
   )
   const history = useMemo(() => trend && historyOf(trend, span, events.data ?? null, known, cards), [trend, span, events.data, known, cards])
   const last = trend?.points[trend.points.length - 1]
+  const reading = trend ? readingOf(trend) : null
   const notes = trend ? gapText(trend, span) : []
+  if (trend && reachOf(trend.points)) notes.push(`The line is the last value of every ${trends.hours > 168 ? 'hour' : 'five minutes'}, the band behind it goes from the lowest to the highest in that time.`)
   if (history?.truncatedAt) notes.push(`What happened before ${momentText(history.truncatedAt)} isn’t marked: there is too much of it.`)
   const pinned = pins.includes(explored.trend)
   const full = !pinned && pins.length >= PIN_LIMIT
@@ -168,12 +215,12 @@ const Body = ({ explored, trends, trend, stale, onChange }: { explored: Explored
     <div className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="min-h-[3.75rem]">
-          {last && trend ? (
+          {last && trend && reading !== null ? (
             <>
               <p className="text-3xl font-semibold tracking-tight text-fg" data-testid="explorer-value">
-                <RollingText text={formatUnit(last.v, trend.unit)} />
+                <RollingText text={formatUnit(reading, trend.unit)} />
               </p>
-              <p className="text-sm text-fg-subtle">last reading, {momentText(last.t)}</p>
+              <p className="text-sm text-fg-subtle">{trend.counts ? `in ${range.words}` : `last reading, ${momentText(last.t)}`}</p>
             </>
           ) : null}
         </div>
@@ -181,20 +228,22 @@ const Body = ({ explored, trends, trend, stale, onChange }: { explored: Explored
       </div>
 
       <div className={cn('transition-opacity duration-base', stale && 'opacity-50')} aria-busy={stale} data-testid="explorer-chart">
-        <TimeSeriesChart
-          key={`${explored.trend}-${range.id}`}
-          points={trend?.points ?? []}
-          unit={trend?.unit ?? ''}
-          name={trend?.label ?? explored.trend}
-          label={trend && last ? `${trend.label}, ${range.words}: ${formatExact(last.v, trend.unit)} now` : `${explored.trend}, ${range.words}: no readings`}
-          height={280}
-          span={span}
-          open={history?.open}
-          moments={history?.moments}
-          at={at}
-          onAt={setAt}
-          draw
-        />
+        {trend ? (
+          <TrendChart
+            key={`${explored.trend}-${range.id}`}
+            trend={trend}
+            label={reading === null ? `${trend.label}, ${range.words}: no readings` : `${trend.label}, ${range.words}: ${formatExact(reading, trend.unit)} ${trend.counts ? 'in all' : 'now'}`}
+            series={1}
+            height={280}
+            span={span}
+            history={history}
+            marked
+            at={at}
+            onAt={setAt}
+          />
+        ) : (
+          <TimeSeriesChart points={[]} unit="" name={explored.trend} label={`${explored.trend}, ${range.words}: no readings`} height={280} />
+        )}
       </div>
       {notes.length ? (
         <p className="!mt-2 flex items-start gap-2 text-sm text-fg-muted" data-testid="explorer-notes">
@@ -220,24 +269,11 @@ const Body = ({ explored, trends, trend, stale, onChange }: { explored: Explored
           <div className="mb-1 flex items-center justify-between gap-3">
             <h3 className="min-w-0 text-sm">
               <span className="font-medium text-fg">{other.label}</span>
-              <span className="ml-2 text-fg-muted tabular">{other.points.length ? formatUnit(other.points[other.points.length - 1].v, other.unit) : null}</span>
+              <span className="ml-2 text-fg-muted tabular">{other.points.length ? formatUnit(readingOf(other), other.unit) : null}</span>
             </h3>
             <IconButton label={`Stop comparing with ${other.label}`} icon={XmarkIcon} size="icon-sm" tooltip={false} onClick={() => onChange({ ...explored, with: null })} />
           </div>
-          <TimeSeriesChart
-            key={`${other.key}-${range.id}`}
-            points={other.points}
-            unit={other.unit}
-            name={other.label}
-            label={`${other.label}, ${range.words}`}
-            series={2}
-            height={140}
-            span={span}
-            open={history?.open}
-            at={at}
-            onAt={setAt}
-            draw
-          />
+          <TrendChart key={`${other.key}-${range.id}`} trend={other} label={`${other.label}, ${range.words}`} series={2} height={140} span={span} history={history} at={at} onAt={setAt} />
         </section>
       ) : null}
 

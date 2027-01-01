@@ -112,6 +112,11 @@ export const EVENTS = [
   event('finding_opened', NOW - 17 * HOUR, { severity: 'warning', class: FUSE, subject: '', title: TITLE, opened_at: NOW - 17 * HOUR }),
   event('finding_opened', NOW - 17.5 * HOUR, { severity: 'warning', class: 'system.db.warning', subject: '', title: 'The database needs attention', opened_at: NOW - 17.5 * HOUR }),
 ]
+// With capability health.drilldown a failed sync names its run. One vault failed several times in a row.
+export const RUN_EVENTS = [
+  ...EVENTS.map(e => (e.kind === 'sync_failed' ? { ...e, run_id: 914, error: 'The bucket answered 503 SlowDown' } : e)),
+  ...[3, 3.2, 3.4, 3.6].map((ago, i) => event('sync_failed', NOW - ago * HOUR, { severity: 'error', vault_id: 5, vault_name: 'Family tapes', message: '', run_id: 905 - i })),
+].sort((a, b) => b.at - a.at)
 
 const trash = (vault_id: number, name: string, files: number, here: number, bucket: number) => ({ vault_id, name, files, here_bytes: here, bucket_bytes: bucket, keep_seconds: 30 * 24 * HOUR, managed: false })
 export const TRASH = { files: 412, here_bytes: 4.1e10, bucket_bytes: 9e9, undecided_bytes: 0, vaults: [trash(4, 'Photos', 210, 1.2e10, 9e9), trash(5, 'Family tapes', 2, 2.8e10, 0), trash(8, 'Music', 200, 1e9, 0)] }
