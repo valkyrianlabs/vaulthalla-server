@@ -829,6 +829,34 @@ struct convert<DiskConfig> {
 };
 
 template<>
+struct convert<FixesConfig> {
+    static Node encode(const FixesConfig& rhs) {
+        Node node, rules;
+        node["automatic"] = rhs.automatic;
+        rules["outage_cleared"] = rhs.rules.outage_cleared;
+        rules["sign_in_again"] = rhs.rules.sign_in_again;
+        rules["plan_again"] = rhs.rules.plan_again;
+        rules["use_region"] = rhs.rules.use_region;
+        rules["restart_sync"] = rhs.rules.restart_sync;
+        node["rules"] = rules;
+        return node;
+    }
+
+    static bool decode(const Node& node, FixesConfig& rhs) {
+        if (!node.IsMap()) return false;
+        rhs.automatic = node["automatic"].as<bool>(rhs.automatic);
+        if (const auto rules = node["rules"]; rules && rules.IsMap()) {
+            rhs.rules.outage_cleared = rules["outage_cleared"].as<bool>(rhs.rules.outage_cleared);
+            rhs.rules.sign_in_again = rules["sign_in_again"].as<bool>(rhs.rules.sign_in_again);
+            rhs.rules.plan_again = rules["plan_again"].as<bool>(rhs.rules.plan_again);
+            rhs.rules.use_region = rules["use_region"].as<bool>(rhs.rules.use_region);
+            rhs.rules.restart_sync = rules["restart_sync"].as<bool>(rhs.rules.restart_sync);
+        }
+        return true;
+    }
+};
+
+template<>
 struct convert<TrashConfig> {
     static Node encode(const TrashConfig& rhs) {
         Node node;

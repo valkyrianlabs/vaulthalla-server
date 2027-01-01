@@ -126,6 +126,8 @@ std::vector<WsEffect> effectTable() {
         {"fs.changes.unsubscribe", "read"},
         {"fs.dir.create", "write"},
         {"fs.dir.list", "read"},
+        {"diag.fix.apply", "destructive"},   // ends a sync, or changes an API key: a person says yes
+        {"diag.rules.list", "read"},
         {"fs.download.cancel", "read"},
         {"fs.download.chunk", "read"},
         {"fs.download.start", "read"},

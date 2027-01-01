@@ -20,6 +20,17 @@ vaulthalla/desktop#75; server issues #482, #483).
   `diag::reasonOf`. Rethrowing in other words: pass `diag::reasonOf(e)` on, or `std::throw_with_nested`. A new `SyncStalled` takes a
   reason. Runs: `Event::failure` (of what most of its operations failed of) and `failed_operations` (kinds with counts, at most 16);
   a cancelled run has none. Told only where the reason is (`VaultSyncState`). Tests: `test_diag_failure.cpp`, `HealthSignalsDbTest`.
+- **Fixes** (`diag/rules/`, migration 230 `diag_fix`, capability `diag.fixes`, `docs/admin/automatic-fixes.md`): `Rule.cpp` is the compiled-in
+  table: detector over the typed failure of a bucket's newest run (`rules::Trouble`, never text), words, mode, one of the closed
+  `Action`s, its switch (`fixes.rules.<id>`). A `static_assert` keeps an automatic rule to actions whose `traitsOf` change no setting,
+  end no work and cost no more than a retry. `rules::Watch` (service `FixService`, every 30 s, `Hands` injected) acts; `db::query::fixes::Fix`
+  decides **once per incident** (until the bucket had a success since; at least an hour apart) and settles each by the first run that
+  ended since. A person applies an offer through `ops::fixes::apply` (ws `diag.fix.apply`, effect destructive; `vh diag fix`): Trigger on
+  the vault, and `use_region` is an ordinary `ops::api_keys::update`. Told by `HealthFinding.fixes`, `fixed_recently`, events of kind
+  `fix`, audit `diag.fix.apply` / `.outcome`. Not rules, on purpose: clock skew (signing with an offset lets syncs go on with wrong file
+  times, and the newest version wins), a stale index (relisting spends what the vault's settings ruled out), the database pool
+  (reconnects itself) and the mount (the watchdog remounts). New rule: table, switch in all config places, docs, `FixRules.*`. Tests:
+  `test_fix_rules.cpp`, `test_fix_rules_db.cpp`.
 - **System health** (`system.health.*`): one class per check from `stats::model::systemHealthConcerns`, the one rule behind
   `SystemHealth::overallStatus`, too. `SystemHealth::unchecked` / `DashboardCardSummary::unchecked` name classes whose check could
   not run: a `catch` around a check adds its class there. `system.health.unhealthy` is gone (224 deletes its marks).
@@ -102,6 +113,9 @@ vaulthalla/desktop#75; server issues #482, #483).
   (`files_unsent`, `bucket_stopped`, `bucket_ahead`, `low_disk`, `pricing.blocked`, `remote_read_only`, `remote_unavailable`,
   `manifest_unpublishable`), and a vault in `sync_failing` isn't told here. A new `SyncStalled` whose state has a finding goes into
   that list. Tests: `SyncFindingsDbTest.*`.
+- **`system.storage.sync_stands_still`** (card `system.storage`, warning, notifies): a run without a sign of life for an hour
+  (`rules::standingStill`, `addSyncStandsStillFinding`), only while it runs in this process at work that beats: `Local::quietWork` (key
+  rotation, trash, at-rest repair) may be silent for hours. Offers `restart_sync` (`sync::Controller::restart`, `StopReason::Restarted`).
 - **`system.storage.bucket_ahead`** (card `system.storage`, error, notifies, remedy Health › Storage): one per node, naming the
   vaults whose bucket holds a newer state than this server remembers, and apart those whose bucket changed while it only
   watched (`db::query::vault::RemoteAhead::waiting`, `addBucketAheadFinding`; `design/sync/restored-server.md`). Cleared by

@@ -388,6 +388,24 @@ struct DiskConfig {
 // Throws std::invalid_argument.
 void validateDisk(const DiskConfig& c);
 
+// fixes.* (diag/rules/Rule.hpp): what the server does about causes it knows. Read through Registry::fixes(): a change counts at once.
+struct FixesConfig {
+    // Off: nothing is done by itself, and what would have been is offered like the others.
+    bool automatic = true;  // @fact config:fixes.automatic
+    // One per rule, by its id. Off: the rule neither acts nor offers anything.
+    struct Rules {
+        bool outage_cleared = true;  // @fact config:fixes.rules.outage_cleared
+        bool sign_in_again = true;  // @fact config:fixes.rules.sign_in_again
+        bool plan_again = true;  // @fact config:fixes.rules.plan_again
+        bool use_region = true;  // @fact config:fixes.rules.use_region
+        bool restart_sync = true;  // @fact config:fixes.rules.restart_sync
+
+        bool operator==(const Rules&) const = default;
+    } rules{};
+
+    bool operator==(const FixesConfig&) const = default;
+};
+
 // trash.* (trash/Hold.hpp, trash/Purge.hpp), of the whole server. Read through Registry::trash(): a change counts at once.
 struct TrashConfig {
     // How long a deleted or replaced file stays, with its content, in a vault without a time of its own. 0: no trash.
@@ -716,6 +734,7 @@ struct Config {
     LockboxConfig lockbox;
     DiskConfig disk;
     TrashConfig trash;
+    FixesConfig fixes;
     VaultsConfig vaults;
     EmailConfig email;
     OperatorEmailsConfig operator_emails;
@@ -826,6 +845,8 @@ void to_json(nlohmann::json& j, const StatsSnapshotsConfig& c);
 void from_json(const nlohmann::json& j, StatsSnapshotsConfig& c);
 void to_json(nlohmann::json& j, const ServicesConfig& c);
 void from_json(const nlohmann::json& j, ServicesConfig& c);
+void to_json(nlohmann::json& j, const FixesConfig& c);
+void from_json(const nlohmann::json& j, FixesConfig& c);
 void to_json(nlohmann::json& j, const SharingConfig& c);
 void from_json(const nlohmann::json& j, SharingConfig& c);
 void to_json(nlohmann::json& j, const VaultsS3Config& c);

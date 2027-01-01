@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { grouped, historyOf, runHref, type Known } from './moments.ts'
+import { beforeOpening, grouped, historyOf, runHref, type Known } from './moments.ts'
 
 const fuse = { source: 'system.fuse' }
 const known = (over: Partial<Known> = {}): Known => ({ class: 'system.fuse.error_rate_high', subject: '', card_id: 'system.fuse', severity: 'error', title: 'Files fail', opened_at: 50, ...over })
@@ -66,4 +66,12 @@ test('a changed configuration is told for every metric, by whom and without the 
   ])
   assert.equal(h.hidesChanges, false)
   assert.equal(historyOf(fuse, [100, 200], { omitted: ['config_changed'], events: [] }, [], none).hidesChanges, true)
+})
+
+test('a fix is told where a sync failed, and before its own finding opened', () => {
+  const fix = event('fix', 150, { class: 'system.storage.sync_failing', title: 'An outage is over', severity: null, message: 'Vault 4: Fixed by itself: the sync ran at once.' })
+  const told = historyOf({ source: 'system.db' }, [100, 200], { omitted: [], events: [fix] }, [], none)
+  assert.deepEqual(told.moments.map(m => [m.kind, m.title, m.finding]), [['fix', 'Vault 4: Fixed by itself: the sync ran at once.', null]])
+  assert.deepEqual(told.open, [])
+  assert.equal(beforeOpening({ class: 'system.storage.sync_failing', subject: '' }, 200, { events: [fix] }).moments.length, 1)
 })

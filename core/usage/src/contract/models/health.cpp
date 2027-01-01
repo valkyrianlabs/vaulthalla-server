@@ -47,7 +47,8 @@ std::vector<WsModel> healthModels() {
          str("cause_words"),
          boolean("retryable").desc("Trying again can help without anybody doing something."),
          object("upstream", "", {uinteger("http_status").nullable(), str("provider_code").nullable().desc("Such as AccessDenied."),
-                                 str("request_id").nullable().desc("The provider's own, to quote to its support.")})
+                                 str("request_id").nullable().desc("The provider's own, to quote to its support."),
+                                 str("region").opt().nullable().desc("Where it says the bucket is (code s3.wrong_region).")})
              .nullable().desc("What the provider answered; null when it isn't about one."),
          str("detail").nullable().desc("The message itself. It may quote a path."),
          str("docs").desc("Where the documentation tells about the code: /admin/failure-codes#...")}));
@@ -79,18 +80,18 @@ std::vector<WsModel> healthModels() {
         "Something that happened on this server (ops::health::events). Every field is there; what doesn't apply to the "
         "kind is null, or empty for the arrays.",
         {str("kind").oneOf({"server_started", "version_changed", "finding_opened", "finding_severity_changed", "finding_cleared",
-                            "sync_failed", "config_changed"}),
+                            "sync_failed", "config_changed", "fix"}),
          uinteger("at").desc("Epoch seconds."), str("message"),
          str("severity").oneOf({"warning", "error"}).nullable().desc("finding_cleared: the last one it had."),
          str("previous_severity").oneOf({"warning", "error"}).nullable(),
-         str("class").nullable().desc("finding_*: the finding's class."), str("subject").nullable(),
+         str("class").nullable().desc("finding_*, fix: the finding's class."), str("subject").nullable(),
          str("title").nullable().desc("finding_*: what the class means."),
          uinteger("opened_at").nullable().desc("finding_*: when this occurrence began."),
          objectArray("evidence", "HealthEvidence").desc("finding_*: at that moment."), objectArray("subjects", "HealthSubject"),
          str("version").nullable().desc("server_started, version_changed."), str("previous_version").nullable(),
          uinteger("vault_id").nullable(), str("vault_name").nullable(), str("error").nullable().desc("sync_failed."),
-         uinteger("run_id").nullable().desc("sync_failed: the run's id in stats.vault.sync.runs (capability health.drilldown)."),
-         str("action").nullable().desc("config_changed: the audit trail's action."), str("actor").nullable()}));
+         uinteger("run_id").nullable().desc("sync_failed, fix: the run's id in stats.vault.sync.runs (capability health.drilldown)."),
+         str("action").nullable().desc("config_changed: the audit trail's action. fix: the rule (FixRule.id); actor is null when it was done by itself."), str("actor").nullable()}));
 
     out.push_back(model("HealthFindingMark",
         "What an operator said about a finding class (core/src/health/Findings.cpp to_json; health_finding_state).",
@@ -116,7 +117,8 @@ std::vector<WsModel> healthModels() {
          objectArray("subjects", "HealthSubject").opt().desc("What it is about: which vaults, pools, services."),
          uinteger("opened_at").opt().nullable().desc("Since when it is open (epoch seconds); null: not known now."),
          uinteger("opened_count_7d").opt().nullable().desc("How often it opened in the last 7 days, this time included."),
-         object("explanation", "HealthExplanation").opt().nullable()}));
+         object("explanation", "HealthExplanation").opt().nullable(),
+         objectArray("fixes", "HealthFix").opt().desc("What this server did about it, or offers (capability diag.fixes).")}));
 
     out.push_back(model("HealthFindingClass",
         "A class of health finding (core/src/health/Catalog.cpp to_json).",
@@ -133,6 +135,7 @@ std::vector<WsModel> healthModels() {
          uinteger("checked_at").desc("When the figures were taken (epoch seconds)."),
          objectArray("findings", "HealthFinding"), objectArray("silences", "HealthFindingMark"),
          boolean("can_manage").desc("Whether this account may acknowledge and silence (admin.stats.manage)."),
+         objectArray("fixed_recently", "HealthFix").opt().desc("What was fixed in the last day, also before it became a finding."),
          objectArray("catalog", "HealthFindingClass").opt().desc("With include_catalog: every class.")}));
 
     return out;

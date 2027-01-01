@@ -1,11 +1,13 @@
 #include "health/Findings.hpp"
 
 #include "db/query/health/FindingState.hpp"
+#include "diag/rules/Service.hpp"
 #include "health/History.hpp"
 #include "log/Registry.hpp"
 #include "stats/model/DashboardOverview.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <exception>
 #include <functional>
@@ -211,6 +213,23 @@ void setStateListener(std::function<void()> listener) {
     held.listener = std::move(listener);
 }
 
+namespace {
+
+void findingFixesAdd(std::vector<Finding>& findings, const std::vector<diag::rules::Fix>& open) {
+    if (open.empty()) return;
+    for (auto& finding : findings) {
+        std::vector<std::uint32_t> vaults;
+        for (const auto& s : finding.raised.why.subjects)
+            if (std::uint32_t id = 0; s.kind == "vault" && std::from_chars(s.id.data(), s.id.data() + s.id.size(), id).ec == std::errc{})
+                vaults.push_back(id);
+        finding.fixes = diag::rules::of(finding.raised.code, vaults, open);
+    }
+}
+
+nlohmann::json findingFixes(const std::vector<diag::rules::Fix>& fixes) { return nlohmann::json(fixes); }
+
+}
+
 void setActiveSourceForTesting(std::function<std::vector<Active>()> source) { testSource() = std::move(source); }
 
 Snapshot snapshot() {
@@ -225,6 +244,8 @@ Snapshot snapshot() {
             finding.openedAt = it->second.openedAt;
             finding.opened7d = it->second.opened7d;
         }
+    auto fixes = diag::rules::board();
+    findingFixesAdd(resolved.findings, fixes.open);
     return {.overallStatus = raised.status,
             .errorCount = raised.errors,
             .warningCount = raised.warnings,
@@ -232,7 +253,8 @@ Snapshot snapshot() {
             .unattendedWarningCount = resolved.unattendedWarnings,
             .checkedAt = raised.checkedAt,
             .findings = std::move(resolved.findings),
-            .silences = std::move(resolved.silences)};
+            .silences = std::move(resolved.silences),
+            .fixedRecently = std::move(fixes.helped)};
 }
 
 void annotate(stats::model::DashboardOverview& overview) {
@@ -258,11 +280,14 @@ std::string digest(const Snapshot& snapshot) {
     for (const auto& finding : snapshot.findings) {
         auto part = finding.raised.code + "\x1f" + finding.raised.subject + "\x1f" + finding.raised.severity + "\x1f" + finding.state;
         for (const auto& s : finding.raised.why.subjects) part += "\x1f" + s.kind + ":" + s.id + ":" + s.reason.value_or("") + ":" + s.recordId.value_or("");
+        for (const auto& f : finding.fixes)
+            part += "\x1f" + std::string(f.rule->id) + ":" + std::to_string(f.remote.id) + ":" + std::to_string(f.id) + ":" + std::string(idOf(f.state));
         parts.push_back(std::move(part));
     }
     for (const auto& mark : snapshot.silences)
         parts.push_back("~" + mark.cls + "\x1f" + mark.subject + "\x1f" + mark.severity + "\x1f" +
                         std::to_string(mark.expiresAt.value_or(0)));
+    for (const auto& f : snapshot.fixedRecently) parts.push_back("+" + std::to_string(f.id));
     std::ranges::sort(parts);
     std::string out = snapshot.overallStatus;
     for (const auto& part : parts) {
@@ -308,6 +333,7 @@ void to_json(nlohmann::json& j, const Finding& finding) {
         {"opened_at", finding.openedAt ? nlohmann::json(*finding.openedAt) : nlohmann::json(nullptr)},
         {"opened_count_7d", finding.opened7d ? nlohmann::json(*finding.opened7d) : nlohmann::json(nullptr)},
         {"explanation", cls ? nlohmann::json(cls->explanation) : nlohmann::json(nullptr)},
+        {"fixes", findingFixes(finding.fixes)},
     };
 }
 
@@ -321,6 +347,7 @@ void to_json(nlohmann::json& j, const Snapshot& snapshot) {
         {"checked_at", snapshot.checkedAt},
         {"findings", snapshot.findings},
         {"silences", snapshot.silences},
+        {"fixed_recently", findingFixes(snapshot.fixedRecently)},
     };
 }
 

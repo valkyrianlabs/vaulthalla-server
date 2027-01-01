@@ -5,6 +5,7 @@
 
 #include "health/Catalog.hpp"
 #include "health/Findings.hpp"
+#include "ops/Fixes.hpp"
 #include "ops/Health.hpp"
 
 namespace vh::test::contract_models {
@@ -68,6 +69,21 @@ void checkHealthModels(Checker& c) {
     c.check(json(active), "HealthFinding", "an active finding");
     c.check(json(marked), "HealthFinding", "an acknowledged finding");
     c.check(json(health::Finding{.raised = unknown}), "HealthFinding", "a finding of a class the catalog lacks");
+
+    diag::rules::Fix fix{.rule = diag::rules::find("use_region"), .id = 4, .remote = {.vault_id = 3, .id = 2}, .vault_name = "photos",
+                         .remote_name = "b2", .finding = "system.storage.sync_failing", .run_id = 812, .value = "eu-west-1", .can_apply = true};
+    c.check(json(fix), "HealthFix", "an offer");
+    fix.state = diag::rules::Fix::State::NotHelped;
+    fix.by = "anna";
+    fix.at = 1795700000;
+    fix.note = "the key was refused";
+    fix.after = diag::failure({.code = diag::Code::S3AccessDenied}, diag::Stage::Upload, "");
+    c.check(json(fix), "HealthFix", "one that did not help");
+    c.check(json(diag::failure({.code = diag::Code::S3WrongRegion, .upstream = diag::upstream(400, "PermanentRedirect", "R1", "eu-west-1")},
+                               diag::Stage::Upload, "PUT failed (HTTP 400)")), "Failure", "one whose provider named a region");
+    c.check(ops::fixes::ruleJson(*diag::rules::find("outage_cleared"), {}, 3, 2, 1795700000), "FixRule", "a rule that was applied");
+    c.check(ops::fixes::ruleJson(*diag::rules::find("use_region"), {}, 0, 0, 0), "FixRule", "one that never was");
+    c.check(json(health::Finding{.raised = raised, .fixes = {fix}}), "HealthFinding", "a finding with what was tried");
 
     c.check(json(health::Remedy{.id = "log", .label = "Read the log", .kind = "shell", .shell = "vh status"}), "HealthRemedy",
             "a line for a terminal");

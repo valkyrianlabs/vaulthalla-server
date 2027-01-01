@@ -22,6 +22,7 @@ import { SideHeading, SidePanel } from '@/features/health/overview/SidePanel'
 import { CHECKS, checkIdOf } from '@/features/health/overview/checks'
 import { RollingText } from '@/components/ui/RollingText'
 import { useVaultLinks } from '@/features/health/vaultLinks'
+import { Remedies } from '@/features/health/remedies'
 import { BEFORE_SECONDS, beforeOpening } from '@/features/health/trends/moments'
 import { Happened, useEvents } from '@/features/health/trends/Happened'
 import { trendFor } from '@/features/health/trends/find'
@@ -258,6 +259,7 @@ export default function Inspector({
           </>
         ) : null
       }>
+      <Remedies finding={finding} cls={cls} health={health} />
       {finding ? <Body finding={finding} health={health} overview={overview} trends={trends} trendsPending={trendsPending} explore={explore} /> : null}
     </SidePanel>
   )

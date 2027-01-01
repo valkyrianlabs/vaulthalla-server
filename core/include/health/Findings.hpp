@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/rules/Fix.hpp"
 #include "health/Catalog.hpp"
 #include "health/Evidence.hpp"
 
@@ -53,6 +54,7 @@ struct Finding {
     // From the history (health/History.hpp); unset while it can't be read or written.
     std::optional<std::uint64_t> openedAt{};     // when this server first saw it, epoch seconds
     std::optional<std::uint64_t> opened7d{};     // how often it opened in the last 7 days, this time included
+    std::vector<diag::rules::Fix> fixes{};       // what this server did or offers about it (diag/rules/Service.hpp)
 };
 
 using Key = std::pair<std::string, std::string>;  // class, subject
@@ -86,6 +88,7 @@ struct Snapshot {
     std::uint64_t checkedAt = 0;
     std::vector<Finding> findings{};
     std::vector<Mark> silences{};
+    std::vector<diag::rules::Fix> fixedRecently{};   // in the last day, also what was over before it was a finding
 };
 
 // The findings of an overview as `resolve` takes them.

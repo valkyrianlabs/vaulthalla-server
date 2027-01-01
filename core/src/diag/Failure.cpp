@@ -28,6 +28,7 @@ nlohmann::json storedJson(const Failure& f) {
     if (f.upstream->http_status) j["http_status"] = *f.upstream->http_status;
     if (!f.upstream->code.empty()) j["provider_code"] = f.upstream->code;
     if (!f.upstream->request_id.empty()) j["request_id"] = f.upstream->request_id;
+    if (!f.upstream->region.empty()) j["region"] = f.upstream->region;
     return j;
 }
 
@@ -41,7 +42,7 @@ Failure failureFromFields(const nlohmann::json& j, const nlohmann::json& answer)
     if (!answer.is_object()) return f;
     const auto status = answer.find("http_status");
     if (const auto said = upstream(status != answer.end() && status->is_number_integer() ? status->get<long>() : 0, text("provider_code"),
-                                   text("request_id")); !said.empty())
+                                   text("request_id"), text("region")); !said.empty())
         f.upstream = said;
     return f;
 }
@@ -140,6 +141,7 @@ void to_json(nlohmann::json& j, const Failure& f) {
         j["upstream"] = {{"http_status", f.upstream->http_status ? nlohmann::json(*f.upstream->http_status) : nlohmann::json(nullptr)},
                          {"provider_code", wordOrNull(f.upstream->code)},
                          {"request_id", wordOrNull(f.upstream->request_id)}};
+    if (f.upstream && !f.upstream->region.empty()) j["upstream"]["region"] = f.upstream->region;
 }
 
 void from_json(const nlohmann::json& j, Failure& f) {

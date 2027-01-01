@@ -40,7 +40,7 @@ export const OVERVIEW_PAYLOAD = {
 
 // Raised on the storage card, but about files on their way between this server, its buckets and other servers.
 const SYNC_CLASSES = new Set(
-  ['sync_failing', 'sync_stalling', 'bucket_ahead', 'bucket_stopped', 'files_unsent', 'never_sent', 'server_joined', 'outside_changes', 'opaque_copy_behind', 'opaque_copy_removed'].map(
+  ['sync_failing', 'sync_stalling', 'sync_stands_still', 'bucket_ahead', 'bucket_stopped', 'files_unsent', 'never_sent', 'server_joined', 'outside_changes', 'opaque_copy_behind', 'opaque_copy_removed'].map(
     c => `system.storage.${c}`,
   ),
 )

@@ -41,8 +41,8 @@ export const GROUPS: SettingsGroup[] = [
   {
     id: 'monitoring',
     label: 'Monitoring',
-    description: 'Health history, the audit log, and how much is logged.',
-    sections: ['stats_snapshots', 'auditing', 'logging'],
+    description: 'Health history, what the server fixes by itself, the audit log, and how much is logged.',
+    sections: ['stats_snapshots', 'fixes', 'auditing', 'logging'],
   },
   {
     // Also every section the schema doesn't know.

@@ -82,6 +82,12 @@ ServicePolicy Registry::servicePolicy() {
     return {config_.discovery, config_.pricing};
 }
 
+FixesConfig Registry::fixes() {
+    std::scoped_lock lock(registry_detail::servicePolicyMutex);
+    ensureInitialized();
+    return config_.fixes;
+}
+
 void Registry::set(const Config& config) {
     std::scoped_lock lock(registry_detail::servicePolicyMutex);
     config_ = config;

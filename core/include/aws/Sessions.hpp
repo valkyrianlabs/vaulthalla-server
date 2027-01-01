@@ -126,6 +126,9 @@ private:
     std::map<std::string, std::shared_ptr<Entry>> entries_;
 };
 
+// Where CreateSession is asked: "rolesanywhere.eu-west-1.amazonaws.com".
+[[nodiscard]] std::string createSessionHost(const RolesAnywhere& config);
+
 // SES email's configuration as sessions are created for it: the settings file holds everything but the common name of a
 // managed certificate, which follows from this node's id.
 [[nodiscard]] RolesAnywhere emailRolesAnywhere(RolesAnywhere configured);

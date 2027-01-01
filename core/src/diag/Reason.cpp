@@ -56,9 +56,9 @@ Reason reasonOfType(const std::exception& e) {
 
 }
 
-Upstream upstream(const long httpStatus, const std::string_view code, const std::string_view requestId) {
+Upstream upstream(const long httpStatus, const std::string_view code, const std::string_view requestId, const std::string_view region) {
     return {.http_status = httpStatus >= 100 && httpStatus <= 599 ? std::optional(static_cast<int>(httpStatus)) : std::nullopt,
-            .code = providerWord(code, 64), .request_id = providerWord(requestId, 128)};
+            .code = providerWord(code, 64), .request_id = providerWord(requestId, 128), .region = providerWord(region, 32)};
 }
 
 Reason reasonOf(const int error, const std::optional<Stage> stage) {

@@ -21,7 +21,8 @@ enum class StopReason : uint8_t {
     VaultRemoved,
     BucketRemoved,
     BucketPaused,
-    BucketRemoving
+    BucketRemoving,
+    Restarted         // somebody ended a run that stood still: the next one starts at once
 };
 // As the run is stored with it (sync_event.stall_reason) and shown.
 [[nodiscard]] std::string toString(StopReason reason);

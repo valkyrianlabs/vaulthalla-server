@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'e68ad689b3ef55f36adb22006e7ea7910876e5ee1c0e3a3df6d8b2b3dad4dee7'
+export const WS_CONTRACT_HASH = '8da889cb408a05fda924aae15eb7e181c7062001a6864acdb2cc3d477b78c702'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '1a7fb9f8e0faebf598b889329f0e4efca8f6801fbce6d2c6a90970b8429baed0'
+export const WS_MODELS_HASH = '592bb6f71bc4f6987f8c24d0df540d3a9e39df3cec4725aa49b03acb4dbe6565'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -34,6 +34,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'device.scope',
   'device.server.identity',
   'diag.failures',
+  'diag.fixes',
   'email.settings.device',
   'errors.unknown_command_code',
   'fs.entry.content_version',
@@ -801,7 +802,12 @@ export interface WsModels {
     cause: 'unknown' | 'credentials' | 'permission' | 'network' | 'provider_limit' | 'provider_outage' | 'disk' | 'database' | 'configuration' | 'deployment_dependency' | 'integrity' | 'user_action' | 'vaulthalla_bug'
     cause_words: string
     retryable: boolean
-    upstream: { http_status: number | null; provider_code: string | null; request_id: string | null } | null
+    upstream: {
+      http_status: number | null
+      provider_code: string | null
+      request_id: string | null
+      region?: string | null
+    } | null
     detail: string | null
     docs: string
   }
@@ -810,6 +816,38 @@ export interface WsModels {
    * that has left the trash. How long it stays in the trash is trash.keep (trash.server.set).
    */
   'FilesTrashedConfig': { retention_days: number }
+  /**
+   * A cause this release knows a fix for (core/src/diag/rules/Rule.cpp). A release may add and drop rules:
+   * show the words.
+   */
+  'FixRule': {
+    id: string
+    title: string
+    cause: string
+    remedy: string
+    check: string
+    mode: 'automatic' | 'offered'
+    enabled: boolean
+    by_itself: boolean
+    setting: string
+    applied: number
+    helped: number
+    last_at: number | null
+  }
+  /**
+   * fixes.*: what the server does about causes it knows (Config.cpp to_json(FixesConfig); diag.rules.list has
+   * each rule in words).
+   */
+  'FixesConfig': {
+    automatic: boolean
+    rules: {
+      outage_cleared: boolean
+      sign_in_again: boolean
+      plan_again: boolean
+      use_region: boolean
+      restart_sync: boolean
+    }
+  }
   /**
    * One change of fs.changes.list (ops::fs_changes::toJson(Change), core/src/ops/FsChanges.cpp): a journaled
    * entry mutation (migration 115) as the caller sees it.
@@ -1137,7 +1175,7 @@ export interface WsModels {
    * the kind is null, or empty for the arrays.
    */
   'HealthEvent': {
-    kind: 'server_started' | 'version_changed' | 'finding_opened' | 'finding_severity_changed' | 'finding_cleared' | 'sync_failed' | 'config_changed'
+    kind: 'server_started' | 'version_changed' | 'finding_opened' | 'finding_severity_changed' | 'finding_cleared' | 'sync_failed' | 'config_changed' | 'fix'
     at: number
     message: string
     severity: 'warning' | 'error' | null
@@ -1199,6 +1237,7 @@ export interface WsModels {
     opened_at?: number | null
     opened_count_7d?: number | null
     explanation?: WsModels['HealthExplanation'] | null
+    fixes?: WsModels['HealthFix'][]
   }
   /**
    * A class of health finding (core/src/health/Catalog.cpp to_json).
@@ -1241,7 +1280,32 @@ export interface WsModels {
     findings: WsModels['HealthFinding'][]
     silences: WsModels['HealthFindingMark'][]
     can_manage: boolean
+    fixed_recently?: WsModels['HealthFix'][]
     catalog?: WsModels['HealthFindingClass'][]
+  }
+  /**
+   * What this server did about a finding's cause, or offers (core/src/diag/rules/Fix.cpp to_json; capability
+   * diag.fixes).
+   */
+  'HealthFix': {
+    rule: string
+    title: string
+    state: 'offered' | 'trying' | 'fixed' | 'not_helped'
+    vault_id: number
+    vault_name: string
+    remote_id: number | null
+    remote_name: string | null
+    finding: string
+    run_id: number
+    automatic: boolean
+    by: string | null
+    at: number | null
+    text: string
+    note: string | null
+    after: string | null
+    said: string
+    button: string | null
+    can_apply: boolean
   }
   /**
    * Something a person can do about a finding (core/src/health/Catalog.cpp to_json). It only names a place or
@@ -2926,6 +2990,7 @@ export interface WsModels {
     services: WsModels['ServicesConfig']
     stats_snapshots: WsModels['StatsSnapshotsConfig']
     sharing: WsModels['SharingConfig']
+    fixes?: WsModels['FixesConfig']
     vaults: WsModels['VaultsConfig']
     email: WsModels['EmailConfig']
     operator_emails: WsModels['OperatorEmailsConfig']
@@ -7153,6 +7218,24 @@ export interface WsContract {
   'device.server.identity': {
     payload: null
     response: { spki_sha256: string }
+  }
+  /**
+   * Applies a fix that is offered now (HealthFinding.fixes, state offered). Refused (conflict) when its cause
+   * is over, the rule is switched off or it is being tried. Needs the permission to start a sync of the
+   * vault, and for use_region to edit the API key as well, which may ask for a step-up. Recorded in the audit
+   * trail. It answers at once: whether it helped shows with the next sync.
+   */
+  'diag.fix.apply': {
+    payload: { rule: string; vault_id: number; remote_id?: number | null }
+    response: { fix: WsModels['HealthFix'] }
+  }
+  /**
+   * The causes this release knows a fix for, each with what it does, whether it does so by itself or offers
+   * it, whether it is switched on (fixes.*), and how often it was applied and helped. Needs admin.stats.view.
+   */
+  'diag.rules.list': {
+    payload: null
+    response: { automatic: boolean; rules: WsModels['FixRule'][] }
   }
   /**
    * The email provider settings, the operator email policy and which provider secrets are stored.
@@ -12762,6 +12845,7 @@ export interface WsContract {
       services?: WsPartial<WsModels['ServicesConfig']>
       stats_snapshots?: WsPartial<WsModels['StatsSnapshotsConfig']>
       sharing?: WsPartial<WsModels['SharingConfig']>
+      fixes?: WsPartial<WsModels['FixesConfig']>
       vaults?: WsPartial<WsModels['VaultsConfig']>
       email?: WsPartial<WsModels['EmailConfig']>
       operator_emails?: WsPartial<WsModels['OperatorEmailsConfig']>
@@ -15125,6 +15209,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'device.revoke',
   'device.scope.set',
   'device.server.identity',
+  'diag.fix.apply',
+  'diag.rules.list',
   'email.config.get',
   'email.config.update',
   'email.history',

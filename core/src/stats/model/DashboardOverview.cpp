@@ -7,6 +7,7 @@
 #include "db/query/stats/Snapshot.hpp"
 #include "db/query/sync/Event.hpp"
 #include "db/query/vault/Vault.hpp"
+#include "diag/rules/Service.hpp"
 #include "fs/cache/Registry.hpp"
 #include "runtime/Deps.hpp"
 #include "stats/model/CacheStats.hpp"
@@ -605,6 +606,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     const auto syncs = SyncTroubles::now();
     addSyncFailingFinding(card, syncs.failing, names);
     addSyncStallingFinding(card, syncs.stalling, names);
+    addSyncStandsStillFinding(card, vh::diag::rules::standingStill(), names);
     addBucketAheadFinding(card, vh::db::query::vault::RemoteAhead::waiting(), names);
     addOpaqueCopyBehindFinding(card, vh::db::query::mirror::OpaqueLinkPublish::behindSince(
                                          static_cast<std::time_t>(dashboardOverviewUnixTimestamp()) -
@@ -1687,6 +1689,30 @@ void addSyncStallingFinding(DashboardCardSummary& card, const std::vector<vh::db
                               (list.size() == 1 ? "Vault " : "Vaults ") + dashboardOverviewList(list) +
                                   (list.size() == 1 ? " stops" : " stop") + " before the end of every sync. Changes reach the upstream "
                                   "storage late or not at all.",
+                              std::move(why), "vaults");
+    if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";
+}
+
+void addSyncStandsStillFinding(DashboardCardSummary& card, const std::vector<vh::diag::rules::Trouble>& buckets, const VaultNames& names) {
+    if (buckets.empty()) return;
+    std::vector<std::string> list;
+    health::Why why;
+    std::chrono::seconds longest{};
+    const auto now = dashboardOverviewUnixTimestamp();
+    for (const auto& b : buckets) {
+        longest = std::max(longest, b.quiet);
+        const auto name = dashboardOverviewNameOf(b.remote.vault_id, names, b.vault_name);
+        if (const auto told = dashboardOverviewVaultName(b.remote.vault_id, name); list.empty() || list.back() != told) list.push_back(told);
+        why.subjects.push_back(health::vaultSubject(b.remote.vault_id, "sync_stands_still", dashboardOverviewText(b.remote_name), name));
+        why.subjects.back().at = static_cast<std::uint64_t>(now) - static_cast<std::uint64_t>(b.quiet.count());
+    }
+    why.evidence = {{.rule = "sync.stands_still", .label = "Since a running sync last moved anything",
+                     .value = static_cast<double>(longest.count()), .unit = "seconds", .comparison = "gte",
+                     .threshold = static_cast<double>(std::chrono::seconds(vh::diag::rules::kStandsStillAfter).count())}};
+    dashboardOverviewAddIssue(card, "system.storage.sync_stands_still", "warning",
+                              "The sync of " + std::string(list.size() == 1 ? "vault " : "vaults ") + dashboardOverviewList(list) +
+                                  " runs but has moved nothing for " +
+                                  dashboardOverviewFormatDuration(static_cast<std::uint64_t>(longest.count())) + ".",
                               std::move(why), "vaults");
     if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";
 }
