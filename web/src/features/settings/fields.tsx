@@ -33,7 +33,7 @@ export const validate = (type: FieldKind, value: Json | undefined): string | nul
       return n === null || !Number.isInteger(n) || n < 1 || n > 65535 ? 'Use a port from 1 to 65535' : null
     }
     case 'bytes':
-      return (num(value) ?? 0) > 0 ? null : 'Enter a size'
+      return (num(value) ?? 0) > 0 || type.zero !== undefined ? null : 'Enter a size'
     case 'gigabytes':
       return num(value) === null ? 'Enter a size, or 0' : null
     case 'intervalString':
@@ -43,7 +43,7 @@ export const validate = (type: FieldKind, value: Json | undefined): string | nul
     case 'decimal':
       return typeof value === 'string' && isDecimal(value) ? null : 'Use a plain decimal, e.g. 0.00000001'
     case 'text':
-      return text(value).trim() ? null : 'Required'
+      return text(value).trim() || type.empty ? null : 'Required'
     default:
       return null
   }
@@ -201,7 +201,7 @@ export const SettingField = ({
         )
       }
       case 'bytes':
-        return <SizeInput id={id} value={num(value)} onChange={onChange} invalid={Boolean(error)} />
+        return <SizeInput id={id} value={num(value)} placeholder={type.zero} onChange={bytes => onChange(type.zero === undefined ? bytes : (bytes ?? 0))} invalid={Boolean(error)} />
       case 'gigabytes': {
         const amount = num(value)
         return (

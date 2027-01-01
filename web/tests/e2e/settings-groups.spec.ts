@@ -25,7 +25,7 @@ const initial = {
   device_server: { remote: true, port: 36971 },
   s3_gateway: {
     enabled: true, host: '127.0.0.1', port: 39000, max_connections: 256, max_body_size_bytes: 5_000_000_000, require_sigv4: true, allow_path_style: true, allow_virtual_hosted_style: false,
-    default_bucket_mode: 'local', default_api_exclusive: false, default_upstream_profile: 'vl-b2', reapply_upstream_profile_changes: true,
+    default_bucket_mode: 'local', default_api_exclusive: false, default_upstream_profile: '', reapply_upstream_profile_changes: true,
     multipart: { min_part_size_bytes: 5_000_000, abort_after_days: 7 },
     synthetic_local_request_cost_usd: { list: '0', head: '0', get: '0', put: '0', delete: '0', copy: '0', downloaded_gb: '0', uploaded_gb: '0' },
   },
@@ -38,7 +38,8 @@ const initial = {
   },
   sharing: { enabled: true, enable_anonymous: true, enable_email_validated: true, public_urls: ['https://files.example.com'], enable_max_share_bandwidth: false, max_share_bandwidth_volume_bytes: 3e12, max_share_bandwidth_period: '1d' },
   vaults: { retention_window: '30d', tpm_retention_window: '90d', s3: { default_remote_sync_strategy: 'hybrid', default_remote_conflict_policy: 'auto', tpm_retention_window: '365d' }, smart_versioning: { limit_gb: 20 } },
-  sync: { event_audit_retention_days: 30, event_audit_max_entries: 10_000 },
+  sync: { event_audit_retention_days: 30, event_audit_max_entries: 10_000, worker_threads: 0, max_concurrent_passes: 4 },
+  transfer: { max_file_bytes: 0, session_idle_ttl_hours: 24, session_max_age_hours: 168, max_session_files: 1000, max_parts_in_flight: 4, part_default_bytes: 64_000_000, part_min_bytes: 5_000_000, max_part_bytes: 512_000_000, commit_workers: 2 },
   discovery: { max_hops: 2, accept_max_hops: 4, price_max_hops: 4, price_autodiscovery: false, price_pair_max_hops: 2 },
   pricing: { enabled: true, source_policy: 'hosted', storage_rates_api: { base_url: 'https://prices.example.com', timeout_ms: 5000, signature_public_key_path: null, fallback_artifact_base_urls: [] } },
   stats_snapshots: { enabled: true, runtime_interval_seconds: 60, gauge_observation_interval_seconds: 5, vault_interval_seconds: 3600, retention_days: 30, rollup_5m_retention_days: 90, rollup_1h_retention_days: 365 },
@@ -179,6 +180,43 @@ test('a wrong value is named with a way to it, and Discard drops everything', as
   await expect(bar(page)).toHaveCount(0)
   expect(updates()).toHaveLength(0)
 })
+
+test('what may be empty or 0 is no mistake, and what waits for a restart says so', async ({ page }) => {
+  const { updates } = await script(page)
+  await page.goto('/settings/connections')
+  await page.locator('#s3_gateway').getByRole('button', { name: /^Advanced/ }).click()
+  await expect(page.locator('#s3_gateway').getByText('Required')).toHaveCount(0)
+  await page.goto('/settings/advanced')
+  const uploads = page.locator('#transfer')
+  await expect(uploads.getByLabel('Largest file')).toHaveValue('')
+  await expect(uploads.getByText('Enter a size')).toHaveCount(0)
+  await uploads.getByLabel('Largest file').fill('2')
+  await uploads.getByRole('button', { name: /^Advanced/ }).click()
+  await uploads.getByLabel('Files finished at once').fill('3')
+  await expect(bar(page)).toContainText('2 unsaved changes · 1 needs a restart')
+  await bar(page).getByRole('button', { name: 'Save changes' }).click()
+  await expect(page.getByText('Settings saved')).toBeVisible()
+  expect(updates()).toEqual([{ transfer: { max_file_bytes: 2e9, commit_workers: 3 } }])
+})
+
+for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }])
+  test(`"Settings saved" does not lie on the next Save changes (${size.width})`, async ({ page }) => {
+    await script(page)
+    await page.setViewportSize(size)
+    await page.goto('/settings/storage')
+    await page.getByLabel('Cache size limit').fill('25')
+    await bar(page).getByRole('button', { name: 'Save changes' }).click()
+    const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Settings saved' })
+    await expect(toast).toBeVisible()
+    await page.getByLabel('Cache size limit').fill('26')
+    await expect(bar(page)).toContainText('1 unsaved change')
+    await expect
+      .poll(async () => {
+        const [t, b] = [await toast.boundingBox(), await bar(page).boundingBox()]
+        return !!t && !!b && t.y + t.height <= b.y
+      })
+      .toBe(true)
+  })
 
 test('on a phone the groups are tabs, and nothing runs past the edge', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })

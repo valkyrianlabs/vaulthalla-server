@@ -13,7 +13,7 @@ import { notify } from '@/components/ui/Toast'
 import { SaveButton } from '@/components/ui/SaveButton'
 import { HardDriveIcon, SackDollarIcon } from '@/components/ui/icons'
 import { formatBytes, formatDateTime, formatDuration, formatInt, formatMoney, formatRelative, titleCase } from '@/lib/format'
-import { isWsError } from '@/lib/ws/errors'
+import { isAway, isWsError } from '@/lib/ws/errors'
 import { STATS_POLL_MS, useCurrentVault } from '@/features/vaults/VaultShell'
 import { realTimestamp } from '@/features/vaults/model'
 import { syncFormDefaults, syncPayload, type SyncFormValues } from '@/features/vaults/syncPolicy'
@@ -21,16 +21,17 @@ import { Metric, MetricGrid, StatusBadge } from '@/features/vaults/overview/bloc
 import type { PricingStats, SyncHealthStats } from '@/features/vaults/overview/types'
 import { hasSeveralBuckets } from '@/models/vaultBuckets'
 
+// What always stands above the form holds its place while it loads: the form isn't pushed down under somebody's pointer.
 // The form's values are syncFormDefaults, so submitting before these load is safe.
 const SyncPolicyFields = dynamic(() => import('@/features/vaults/sync/SyncPolicyFields').then(m => m.SyncPolicyFields), { ssr: false })
 const RequestGuardrailFields = dynamic(() => import('@/features/vaults/sync/SyncPolicyFields').then(m => m.RequestGuardrailFields), { ssr: false })
 const BucketSyncList = dynamic(() => import('@/features/vaults/buckets/BucketSyncList'), { ssr: false })
 const SyncProgress = dynamic(() => import('@/features/vaults/progress/SyncProgress'), { ssr: false })
-const Copies = dynamic(() => import('@/features/vaults/progress/Copies'), { ssr: false })
+const Copies = dynamic(() => import('@/features/vaults/progress/Copies'), { ssr: false, loading: () => <div className="skeleton h-50" /> })
 const OutsideChanges = dynamic(() => import('@/features/outside/OutsideChanges').then(m => m.OutsideChanges), { ssr: false })
-const MakeHybrid = dynamic(() => import('@/features/vaults/sync/MakeHybrid'), { ssr: false })
+const MakeHybrid = dynamic(() => import('@/features/vaults/sync/MakeHybrid'), { ssr: false, loading: () => <div className="skeleton h-36" /> })
 const BucketStatus = dynamic(() => import('@/features/vaults/sync/BucketStatus'), { ssr: false })
-const RunStrip = dynamic(() => import('@/features/vaults/sync/runs/RunStrip'), { ssr: false })
+const RunStrip = dynamic(() => import('@/features/vaults/sync/runs/RunStrip'), { ssr: false, loading: () => <div className="skeleton h-74" /> })
 const StatusReasons = dynamic(() => import('@/features/vaults/sync/StatusReasons'), { ssr: false })
 const RecoveryCostPanel = dynamic(() => import('@/features/recovery/RecoveryCostPanel'), { ssr: false })
 
@@ -147,7 +148,7 @@ const SyncStatus = () => {
     <Panel title="Sync status" actions={sync.data ? <StatusBadge status={sync.data.overall_status} /> : null}>
       {sync.isPending ? (
         <div className="skeleton h-24" />
-      ) : sync.error || !sync.data ? (
+      ) : !sync.data || (sync.error && !isAway(sync.error)) ? (
         <p className="text-sm text-fg-subtle">{isWsError(sync.error, 'denied') ? 'Your role can’t read sync status for this vault.' : 'Sync status is not available.'}</p>
       ) : (
         <MetricGrid className="sm:grid-cols-2">
@@ -155,6 +156,7 @@ const SyncStatus = () => {
           <Metric label="Interval" value={typeof sync.data.sync_interval_seconds === 'number' ? formatDuration(sync.data.sync_interval_seconds) : null} />
           <Metric
             label="Last success"
+            relative
             value={realTimestamp(sync.data.last_success_at) ? formatRelative(sync.data.last_success_at) : null}
             hint={realTimestamp(sync.data.last_success_at) ? formatDateTime(sync.data.last_success_at) : undefined}
           />

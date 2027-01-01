@@ -17,7 +17,7 @@ import { STATS_POLL_MS, useCurrentVault, useVaultBackend } from '@/features/vaul
 import { realTimestamp } from '@/features/vaults/model'
 import { hasSeveralBuckets } from '@/models/vaultBuckets'
 import { keepText } from '@/models/trash'
-import { statusReasons } from '@/features/vaults/sync/status'
+import { NO_LIMIT, statusReasons } from '@/features/vaults/sync/status'
 import { Metric, MetricGrid, MiniList, NA, Note, StatPanel, yesNo } from '@/features/vaults/overview/blocks'
 import { ProportionBar, SplitBar, TrendChart } from '@/features/vaults/overview/charts'
 import type {
@@ -93,7 +93,7 @@ export const VaultOverview = () => {
                 {reason}
               </Note>
             ))}
-            {s.s3_budget_warning && s.overall_status !== 'warning' ? <Note tone="warn">{s.s3_budget_warning}</Note> : null}
+            {s.s3_budget_warning && s.overall_status !== 'warning' ? <Note tone="warn">{s.s3_budget_unlimited_legacy ? NO_LIMIT : s.s3_budget_warning}</Note> : null}
             {hasSeveralBuckets(vault) ? (
               <div className="mt-5">
                 <BucketSyncList vaultId={vault_id} />

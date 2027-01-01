@@ -87,7 +87,10 @@ nlohmann::json timelineValue(const std::optional<T>& value) {
 // kept: which section it was is all they say about the change.
 std::string timelineChange(const std::string& message) {
     const auto json = message.find(" -> {");
-    return message.starts_with("[ops::config] ") && json != std::string::npos ? message.substr(0, json) + " was changed" : message;
+    const auto told = message.starts_with("[ops::config] ") && json != std::string::npos ? message.substr(0, json) + " was changed" : message;
+    // The tag names the code that wrote the log line, which tells a reader nothing. The audit trail keeps it.
+    const auto tag = told.starts_with('[') ? told.find("] ") : std::string::npos;
+    return tag == std::string::npos ? told : told.substr(tag + 2);
 }
 
 TimelineEvent timelineFinding(const vh::health::history::Event& e) {

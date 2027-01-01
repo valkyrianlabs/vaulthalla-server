@@ -10,7 +10,7 @@ import {
 } from '@tanstack/react-query'
 import { api, onSessionReset } from '@/lib/session'
 import type { Command, Payload, Response } from '@/lib/ws/client'
-import { isWsError } from '@/lib/ws/errors'
+import { isAway } from '@/lib/ws/errors'
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -18,7 +18,7 @@ export const queryClient = new QueryClient({
       staleTime: 15_000,
       gcTime: 5 * 60_000,
       // Refusals and missing objects won't change on retry; transport hiccups usually do.
-      retry: (failures, error) => failures < 2 && isWsError(error, 'disconnected', 'timeout'),
+      retry: (failures, error) => failures < 2 && isAway(error),
       refetchOnWindowFocus: false,
       // Polling never runs in a hidden tab.
       refetchIntervalInBackground: false,
@@ -28,6 +28,11 @@ export const queryClient = new QueryClient({
 })
 
 onSessionReset(() => queryClient.clear())
+
+// Back after the server was away: what couldn't be read meanwhile is read now, and not with the next poll.
+api.subscribe(status => {
+  if (status === 'open') void queryClient.refetchQueries({ type: 'active', predicate: q => isAway(q.state.error) })
+})
 
 export const wsKey = <C extends Command>(command: C, payload?: Payload<C>): QueryKey =>
   payload === undefined || payload === null ? [command] : [command, payload]

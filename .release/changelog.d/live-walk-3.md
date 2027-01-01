@@ -1,0 +1,6 @@
+- Fix: vh health events and health.events.list tell a change without the log's tag ("[ops::config] "); the audit trail keeps it
+- Fix: console: the "Settings saved" notice no longer covers the Save button; empty and 0 values that mean "none" are valid in Settings
+- Fix: console: transfer.* settings have names, and sync.worker_threads, sync.max_concurrent_passes and transfer.commit_workers say they need a restart
+- Fix: console: a sync round's card opens and closes without a jump, the copies are read again when a round begins or ends, and nothing claims to sync while the server is away
+- Fix: console: a finding that resolves keeps its card instead of closing and opening again
+- Fix: console: findings at 1024 px keep the card's width for their words; a vault without request limits is told so in the same words everywhere

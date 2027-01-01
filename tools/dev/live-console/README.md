@@ -30,6 +30,10 @@ bash $D/trouble2.sh $T $S   && node $D/walk.mjs $T $S /health /sync '/health?tre
 bash $D/down.sh $T $S && rm -rf "$S"             # $S holds a signed-in session and the account
 ```
 
+That account is an admin. The settings and notifications pages are for a super admin: set a password for the instance's built-in one with
+`/tmp/vhi_console/vh-admin setup set-super-admin-password` (it asks at the terminal), enroll a second factor with
+`tools/e2e/enroll_totp.py`, and name `admin` in `$S/cred.env`.
+
 | Script | What it makes |
 |---|---|
 | `seed.sh` | A provider, the vaults Reels, Archive, Broken and Budgeted with a bucket each, and Photos without one; keys exported |

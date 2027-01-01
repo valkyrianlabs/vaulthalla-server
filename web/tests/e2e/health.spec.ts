@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { authenticateAndSaveState, authStatePath, explicitSkipRequested } from './helpers/auth'
-import { ADMIN, FUSE, MANAGE, SHOTS, VIEW, budget, database, fuse, queue, retention, shoot, silenced, start, syncFailing } from './helpers/healthServer'
+import { ADMIN, FUSE, MANAGE, SHOTS, VIEW, budget, database, failures, fuse, queue, retention, shoot, silenced, start, syncFailing } from './helpers/healthServer'
 import { OFFLINE, count } from './helpers/scriptedWs'
 
 // The health overview: its headline, the seven checks, what needs attention (design/health/findings.md §11), the inspector,
@@ -46,6 +46,14 @@ test('a quiet server: the answer, seven checks with their facts, and nothing els
   await expect(header(page)).toContainText('Up 12 d 4 h')
   await expect(check(page, 'filesystem').getByRole('img', { name: /last 24 hours/ })).toBeVisible()
   await shoot(page, '01-quiet')
+})
+
+test('a finding has the width of the card for its words in a window of 1024 pixels', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await start(page, MANAGE, { findings: [failures] })
+  const title = row(page, 'system.operations.failed_recent').locator('[data-finding-title]')
+  await expect(title).toBeVisible()
+  expect((await title.boundingBox())!.height, 'the title is one line').toBeLessThan(30)
 })
 
 test('the facts of the checks can be read in a window of 1024 pixels', async ({ page }) => {
@@ -204,8 +212,11 @@ test('a link opens the inspector; without evidence it shows what there is, and o
 test('a finding that clears draws its check, says when, and gives its space back', async ({ page }) => {
   const { change } = await start(page, MANAGE, { findings: [fuse, queue] })
   await expect(row(page, FUSE)).toBeVisible()
+  // Its card stays the one it was: it isn't taken away and unfolded again.
+  await row(page, FUSE).evaluate(el => el.setAttribute('data-same', ''))
   await change({ findings: [queue] })
   await expect(row(page, FUSE)).toHaveAttribute('data-state', 'resolved')
+  await expect(row(page, FUSE)).toHaveAttribute('data-same', '')
   await expect(row(page, FUSE)).toContainText(/Resolved at .*It was open for/)
   await shoot(page, '07-resolved')
   await expect(row(page, FUSE)).toHaveCount(0)

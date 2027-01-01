@@ -269,13 +269,13 @@ TEST_F(HealthHistoryDb, AChangedSettingIsToldInWords) {
     for (const auto& e : timeline.at("events"))
         if (e.at("kind") == "config_changed" && e.at("action") == "ops.config") told.push_back(e.at("message"));
     (void)ops::config::saveSettings(superUser, nlohmann::json(was));
-    const auto who = "[ops::config] " + superUser->name();
+    const auto who = superUser->name();
     const auto limit = was.device_server.max_connections;
     std::ranges::sort(told);
     std::vector<std::string> wanted{
         who + " changed device_server.max_connections from " + std::to_string(limit) + " to " + std::to_string(limit + 1),
         who + " changed sharing.enable_anonymous from " + (was.sharing.enable_anonymous ? "on to off" : "off to on"),
-        "[ops::config] discovery was changed"};
+        "discovery was changed"};
     std::ranges::sort(wanted);
     EXPECT_EQ(told, wanted);
 }
@@ -300,7 +300,7 @@ TEST_F(HealthHistoryDb, AChangeInAnySectionReachesTheTimelineTheCommandLineAndTh
     EXPECT_THROW((void)ops::config::saveSettings(plain, settings), ops::Denied);
     ASSERT_TRUE(vh::audit::Trail::instance()->flushNow());
 
-    const auto who = "[ops::config] " + superUser->name() + " changed ";
+    const auto who = superUser->name() + " changed ";   // without the log's tag, which the trail keeps
     const auto n = [](const auto value) { return std::to_string(value); };
     const std::vector<std::string> wanted{
         who + "sync.event_audit_max_entries from " + n(was.sync.event_audit_max_entries) + " to " + n(was.sync.event_audit_max_entries + 1),
@@ -333,18 +333,18 @@ TEST_F(HealthHistoryDb, AChangeInAnySectionReachesTheTimelineTheCommandLineAndTh
             EXPECT_EQ(r.actor, "settings_none");
             EXPECT_EQ(r.message, "[ops::config] settings_none could not change sync.event_audit_max_entries: not allowed");
         }
-        if (r.message == wanted[3]) {
+        if (r.message == "[ops::config] " + wanted[3]) {
             const auto details = json::parse(r.details);
             EXPECT_EQ(details.at("changed"), "database.pool_size");
             EXPECT_EQ(details.at("channel"), "host");
             EXPECT_EQ(details.at("effect"), "after_restart");
         }
-        if (r.message == wanted[0]) {
+        if (r.message == "[ops::config] " + wanted[0]) {
             EXPECT_EQ(json::parse(r.details).at("effect"), "now");
         }
     }
     EXPECT_TRUE(refused);
-    for (const auto& line : wanted) EXPECT_EQ(std::ranges::count(trail.events, line, &vh::audit::Record::message), 1) << line;
+    for (const auto& line : wanted) EXPECT_EQ(std::ranges::count(trail.events, "[ops::config] " + line, &vh::audit::Record::message), 1) << line;
     (void)ops::config::saveSettings(superUser, nlohmann::json(was));
 }
 
@@ -369,7 +369,7 @@ TEST_F(HealthHistoryDb, AnEmailCredentialIsNamedWithoutItsValue) {
         if (e.at("action") == "email.settings.change" && e.at("message").get<std::string>().contains("_key")) told.push_back(e.at("message"));
     std::ranges::reverse(told);
     const auto line = [](const std::string& what) {
-        return "[ops::config] " + superUser->name() + " changed the email settings: " + what + " (no security recipient is notified now)";
+        return superUser->name() + " changed the email settings: " + what + " (no security recipient is notified now)";
     };
     EXPECT_EQ(told, (std::vector<std::string>{
                         line("email.resend.api_key (set, its value is not told)"), line("email.resend.api_key (changed, its value is not told)"),
