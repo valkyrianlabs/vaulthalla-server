@@ -487,7 +487,7 @@ test.describe.serial('rich previews', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await folder.click()
     await page.keyboard.press('Delete')
-    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
     await expect(folder).toHaveCount(0, { timeout: 30_000 })
   })
 })

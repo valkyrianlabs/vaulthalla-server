@@ -200,8 +200,15 @@ export interface Headline {
 export const headline = (rows: CheckRow[], findings: { severity: string; state: string }[]): Headline => {
   const state = findings.length ? (findings.some(f => f.severity === 'error') ? 'critical' : 'warning') : null
   const fresh = findings.filter(f => f.state === 'active').length
-  if (state && fresh) return { state, title: `${formatInt(fresh)} ${fresh === 1 ? 'thing needs' : 'things need'} attention`, detail: fresh < findings.length ? `${formatInt(findings.length - fresh)} more already seen` : null }
-  if (state) return { state, title: 'Nothing new', detail: `${count(findings.length, 'problem')} still open, already seen` }
+  // "Already seen" is what somebody acknowledged. A silenced finding is counted as silenced, nowhere else.
+  const seen = findings.filter(f => f.state === 'acknowledged').length
+  const silenced = findings.length - fresh - seen
+  if (state && fresh) return { state, title: `${formatInt(fresh)} ${fresh === 1 ? 'thing needs' : 'things need'} attention`, detail: seen ? `${formatInt(seen)} more already seen` : null }
+  if (state) return { state, title: 'Nothing new', detail: seen ? `${count(seen, 'problem')} still open, already seen` : `${formatInt(silenced)} silenced, still open` }
+  // A server can mark a check without sending a finding for it. Its chip shows that, so the title does too: "All is well"
+  // never stands beside a Warning.
+  const marked = rows.filter(r => r.state === 'critical' || r.state === 'warning')
+  if (marked.length) return { state: marked.some(r => r.state === 'critical') ? 'critical' : 'warning', title: `${count(marked.length, 'check')} ${marked.length === 1 ? 'needs' : 'need'} a look`, detail: marked.length === 1 ? marked[0].fact : null }
   const unknown = rows.filter(r => r.state === 'unknown').length
   if (unknown) return { state: 'unknown', title: `${count(unknown, 'check')} can’t report`, detail: 'The others found nothing wrong' }
   return { state: 'healthy', title: 'All is well', detail: null }

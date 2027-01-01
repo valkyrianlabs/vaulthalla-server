@@ -47,10 +47,11 @@ export interface HealthText {
 const ends = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`)
 
 // A link's health in words (peer.list `health`). Connected only after peer.hello answered (the server's rule), never
-// guessed from last_seen_at. `when` says a time ("3 hours ago", "never").
+// guessed from last_seen_at. `when` says a time ("3 hours ago", "never"); `now` is in seconds.
 export const healthText = (
   peer: Pick<LinkedPeer, 'revoked' | 'revoked_at' | 'health'> & { last_seen_at?: number | null },
   when: (unix: number) => string,
+  now: number = Date.now() / 1000,
 ): HealthText => {
   if (peer.revoked) return { label: 'Unlinked', tone: 'neutral', line: peer.revoked_at ? `Unlinked ${when(peer.revoked_at)}.` : 'Unlinked.', facts: [] }
   const h = peer.health
@@ -71,7 +72,8 @@ export const healthText = (
   }
   const next = time(h.next_attempt_at)
   const seen = time(peer.last_seen_at)
-  const again = next ? ` Tries again ${next}.` : ''
+  // A retry time that has passed is a try under way, not "Tries again 2 minutes ago".
+  const again = next ? (h.next_attempt_at! <= now ? ' Trying again now.' : ` Tries again ${next}.`) : ''
   if (h.last_error) {
     facts.push(['Last error', h.last_error])
     if (time(h.last_error_at)) facts.push(['It happened', time(h.last_error_at)!])

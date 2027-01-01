@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { armStepUp, authenticateAndSaveState, authStatePath, explicitSkipRequested } from './helpers/auth'
+import { authenticateAndSaveState, authStatePath, explicitSkipRequested } from './helpers/auth'
 import { NOW, OFFLINE, count, scriptWs, type Answer, type Frame, type ScriptedRole } from './helpers/scriptedWs'
 
 // The buckets of a vault (/vaults/<id>/settings#remote-storage; design/storage/several-buckets.md): one bucket reads as
@@ -13,7 +13,7 @@ import { NOW, OFFLINE, count, scriptWs, type Answer, type Frame, type ScriptedRo
 
 test.skip(explicitSkipRequested(), 'VAULTHALLA_E2E_SKIP set')
 test.use({ ignoreHTTPSErrors: true, ...(OFFLINE ? {} : { storageState: authStatePath }) })
-test.beforeEach(({ page }) => armStepUp(page))
+// No armStepUp: the step-up is scripted too, and the handler would answer the dialog before confirmStepUp reads it.
 test.beforeAll(async ({ browser }) => {
   if (!OFFLINE) await authenticateAndSaveState(browser)
 })

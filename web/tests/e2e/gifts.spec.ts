@@ -1,9 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
-import { NOW, reply, scriptWs, type Answer, type Frame } from './helpers/scriptedWs'
+import { NOW, OFFLINE, reply, scriptWs, type Answer, type Frame } from './helpers/scriptedWs'
 import { HOME, VPS, atVps, key, servers, standing, thisServer, vps } from './helpers/through'
 
 // Packages (design/sharing/packages.md; "gifts" in the console), against scripted answers of package.* and fs.search:
 // picking, wrapping up, the list, and the recipient's page. Needs no daemon (VAULTHALLA_E2E_OFFLINE=1).
+
+test.skip(!OFFLINE, 'every answer is scripted: run with VAULTHALLA_E2E_OFFLINE=1')
 
 const GB = 1e9
 const TOKEN = 'vhs_5a1f3c62-8f4b-4b1d-9f27-0c6f2b7a9d10_abcdefghjkmnpqrstvwxyz'

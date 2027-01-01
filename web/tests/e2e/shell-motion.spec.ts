@@ -19,10 +19,11 @@ const start = async (page: Page) => {
 }
 const entry = (page: Page, name: string) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true })
 
-// How far the marker is from the entry, in whole pixels.
+// How far the marker is from the entry. Less than a pixel is none: a section's label can be 16.5 px high, and the marker is
+// placed by offsets, which are whole.
 const off = async (page: Page, name: string) => {
   const [marker, link] = [await page.getByTestId('nav-marker').boundingBox(), await entry(page, name).boundingBox()]
-  return Math.round(Math.abs(marker!.y - link!.y) + Math.abs(marker!.height - link!.height) + Math.abs(marker!.width - link!.width))
+  return Math.floor(Math.abs(marker!.y - link!.y) + Math.abs(marker!.height - link!.height) + Math.abs(marker!.width - link!.width))
 }
 // How the marker moves when the page changes: the transitions it ran.
 const slides = (page: Page) =>
