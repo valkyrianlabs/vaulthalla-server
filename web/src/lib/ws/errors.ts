@@ -46,6 +46,9 @@ export const wsErrorFromMessage = (message: Record<string, unknown>): WsError | 
 export const isWsError = (error: unknown, ...kinds: WsErrorKind[]): error is WsError =>
   error instanceof WsError && (kinds.length === 0 || kinds.includes(error.kind))
 
+// Nobody answered: what was read before is old, and not wrong.
+export const isAway = (error: unknown) => isWsError(error, 'disconnected', 'timeout')
+
 export const errorMessage = (error: unknown, fallback = 'Something went wrong'): string => {
   if (error instanceof Error && error.message) return error.message
   if (typeof error === 'string' && error) return error

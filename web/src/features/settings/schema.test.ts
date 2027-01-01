@@ -11,6 +11,9 @@ test('asks for a restart only for settings the daemon reads once at start', () =
     'auditing.audit_log.rotate_max_size_bytes',
     'logging.levels.subsystem_levels.db',
     'database.pool_size',
+    'sync.worker_threads',
+    'sync.max_concurrent_passes',
+    'transfer.commit_workers',
   ])
     assert.equal(needsRestart(path), true, path)
   for (const path of [

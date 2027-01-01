@@ -1,9 +1,10 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { api } from '@/lib/session'
 import { useWs, wsKey } from '@/lib/query'
+import { isAway } from '@/lib/ws/errors'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Panel } from '@/components/ui/Panel'
@@ -43,6 +44,14 @@ const useCopies = (vaultId: number) => {
     retry: false,
     refetchInterval: moving ? 10_000 : 60_000,
   })
+  // A round that began or ended changed what the copies hold: "All 15 files" isn't left standing until the next poll.
+  const rounds = remotes?.map(r => `${r.running?.run ?? ''}/${r.last?.run ?? ''}`).join()
+  const was = useRef(rounds)
+  const { refetch } = parity
+  useEffect(() => {
+    if (was.current !== undefined && rounds !== undefined && was.current !== rounds) void refetch({ cancelRefetch: false })
+    was.current = rounds
+  }, [rounds, refetch])
   return { capable, parity, remotes, skew: progress.data ? progress.data.now - progress.dataUpdatedAt / 1000 : 0 }
 }
 
@@ -69,7 +78,8 @@ export const VaultCopies = ({ vaultId, vaultName }: { vaultId: number; vaultName
   const now = useNow(true)
   const whose = vaultName === undefined ? undefined : <VaultLink id={vaultId} name={vaultName} />
   if (parity.isPending) return <div className="skeleton my-3 h-20" />
-  if (parity.error || !parity.data)
+  // While the server is away, what it said last stays readable.
+  if (!parity.data || (parity.error && !isAway(parity.error)))
     return (
       <div className="space-y-2 py-3.5 text-sm">
         {whose ? <p className="font-medium text-fg">{whose}</p> : null}

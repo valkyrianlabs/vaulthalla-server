@@ -35,9 +35,9 @@ import {
 
 // The rounds that run now, one card for each bucket, and the last round's failures until a later one settles them.
 const SyncProgress = ({ vaultId }: { vaultId: number }) => {
-  const { query } = useVaultProgress(vaultId)
+  const { query, live } = useVaultProgress(vaultId)
   const data = query.data
-  return data?.vault ? <Rounds vaults={[data.vault]} serverNow={data.now} at={query.dataUpdatedAt} /> : null
+  return data?.vault ? <Rounds vaults={[data.vault]} serverNow={data.now} at={query.dataUpdatedAt} live={live} /> : null
 }
 
 const keyOf = (round: VaultRound) => `${round.vault.vault_id}-${round.remote.remote_id}`
@@ -59,20 +59,25 @@ const useFinished = (vaults: VaultProgress[], running: VaultRound[]) => {
 }
 
 // `named`: rounds of several vaults, so each says whose it is. `serverNow`: the server's clock when the answer came, `at`.
-export const Rounds = ({ vaults, serverNow, at, named = false }: { vaults: VaultProgress[]; serverNow: number; at: number; named?: boolean }) => {
+// `live`: the server answers. Without it nobody knows whether a round still runs.
+export const Rounds = ({ vaults, serverNow, at, live, named = false }: { vaults: VaultProgress[]; serverNow: number; at: number; live: boolean; named?: boolean }) => {
   const rounds = vaultRounds(vaults)
   const [finished, drop] = useFinished(vaults, rounds.filter(r => r.pass === r.remote.running))
-  const now = useNow(rounds.length > 0)
+  const now = useNow(rounds.length > 0 && live)
+  // What is there when the page opens just stands there; a round that begins later makes its room.
+  const opened = useRef(false)
+  useEffect(() => void (opened.current = true), [])
   if (!rounds.length && !finished.length) return null
   // The server's clock against this one: every time in the answer is the server's.
   const skew = serverNow - at / 1000
   return (
-    <div className="-mb-4" data-testid="sync-progress">
+    // The space below is the cards' own, so it closes with the last one.
+    <div className="mb-0" data-testid="sync-progress">
       {[...rounds, ...finished].map(round => {
         const { vault, remote, pass } = round
-        const props = { remote, pass, skew, now, whose: named ? <VaultLink id={vault.vault_id} name={vault.vault_name} /> : undefined }
+        const props = { remote, pass, skew, now, live, heard: at, whose: named ? <VaultLink id={vault.vault_id} name={vault.vault_name} /> : undefined }
         return (
-          <Place key={keyOf(round)} gone={finished.includes(round) ? () => drop(round) : null}>
+          <Place key={keyOf(round)} opened={opened} gone={finished.includes(round) ? () => drop(round) : null}>
             {pass === remote.running ? <RunningRound {...props} /> : finished.includes(round) ? <FinishedRound {...props} /> : <EndedRound {...props} />}
           </Place>
         )
@@ -82,12 +87,17 @@ export const Rounds = ({ vaults, serverNow, at, named = false }: { vaults: Vault
 }
 
 // A card takes its space as it comes and gives it back as it goes.
-const Place = ({ gone, children }: { gone: (() => void) | null; children: React.ReactNode }) => {
+const Place = ({ gone, opened, children }: { gone: (() => void) | null; opened: React.RefObject<boolean>; children: React.ReactNode }) => {
   const [closing, setClosing] = useState(false)
   const over = gone !== null
   const card = useRef<HTMLDivElement>(null)
   const height = useRef(0)
   const wasOver = useRef(over)
+  const place = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!opened.current || reducedMotion()) return
+    place.current?.animate([{ height: '0px', opacity: 0, overflow: 'clip' }, { height: `${card.current?.offsetHeight}px`, overflow: 'clip' }], { duration: CLOSE_MS, easing: ENTER })
+  }, [opened])
   // A finished round is a shorter card: it shrinks to that, and what is below comes along.
   useLayoutEffect(() => {
     const el = card.current
@@ -110,7 +120,7 @@ const Place = ({ gone, children }: { gone: (() => void) | null; children: React.
   }, [over])
   return (
     <div className={cn('grid transition-[grid-template-rows,opacity] duration-slow ease-enter', closing ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr]')}>
-      <div className={cn('min-h-0 min-w-0', closing && 'overflow-hidden')}>
+      <div ref={place} className={cn('min-h-0 min-w-0', closing && 'overflow-hidden')}>
         <div ref={card} className="pb-4">{children}</div>
       </div>
     </div>
@@ -122,14 +132,20 @@ interface RoundProps {
   pass: SyncPass
   skew: number
   now: number
+  live: boolean
+  // When the server said this, by this machine's clock.
+  heard: number
   whose?: React.ReactNode
 }
 
-const RunningRound = ({ remote, pass, skew, now, whose }: RoundProps) => {
-  const state = roundState(pass, now / 1000 + skew)
+// Nobody says any more how it goes.
+const AWAY = { label: 'Unknown', tone: 'unknown', pulse: false } as const
+
+const RunningRound = ({ remote, pass, skew, now, live, heard, whose }: RoundProps) => {
+  const state = live ? roundState(pass, now / 1000 + skew) : AWAY
   const percent = roundPercent(pass)
   const bar = roundBar(pass)
-  const left = timeLeft(pass.time_left)
+  const left = live ? timeLeft(pass.time_left) : null
   const why = aloneText(pass)
   const failures = pass.failed.files ? pass.failures : (remote.last?.failures ?? [])
   return (
@@ -162,8 +178,8 @@ const RunningRound = ({ remote, pass, skew, now, whose }: RoundProps) => {
           </div>
         </div>
         <div className="text-sm sm:text-right">
-          <p className="text-base font-semibold text-fg">{left ?? (pass.active.length || pass.active_hidden ? 'Measuring the speed' : 'Nothing is moving')}</p>
-          <p className="text-fg-subtle">{pass.bytes_per_second === null ? 'No data in the last half minute' : `${formatBytes(pass.bytes_per_second)}/s now`}</p>
+          <p className="text-base font-semibold text-fg">{!live ? 'Can’t reach the server' : left ?? (pass.active.length || pass.active_hidden ? 'Measuring the speed' : 'Nothing is moving')}</p>
+          <p className="text-fg-subtle">{!live ? `As of ${formatTime(heard)}` : pass.bytes_per_second === null ? 'No data in the last half minute' : `${formatBytes(pass.bytes_per_second)}/s now`}</p>
         </div>
       </div>
       <Bar
@@ -210,7 +226,7 @@ const RunningRound = ({ remote, pass, skew, now, whose }: RoundProps) => {
           </span>
         : null}
         <span>Started {formatTime(pass.started_at)}</span>
-        <span>{nextText(remote.next, remote.state, skew, now)}</span>
+        {live ? <span>{nextText(remote.next, remote.state, skew, now)}</span> : null}
       </Footer>
     </Panel>
   )

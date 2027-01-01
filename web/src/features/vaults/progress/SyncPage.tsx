@@ -15,11 +15,11 @@ import { byName, overviewText } from '@/features/vaults/progress/model'
 // A vault's own Sync & cost tab shows the same of that vault, with its policy.
 export const SyncPage = () => {
   const hello = useHello()
-  const { capable, query } = useSyncProgress()
+  const { capable, query, live } = useSyncProgress()
   const vaults = byName(query.data?.vaults ?? [])
   return (
     <div className="min-w-0">
-      <PageHeader title="Sync" description={query.data && vaults.length ? overviewText(vaults) : 'What is being sent to your providers, and how complete each copy is.'} />
+      <PageHeader title="Sync" description={query.data && vaults.length ? (live ? overviewText(vaults) : 'Can’t reach the server. This is what it said last.') : 'What is being sent to your providers, and how complete each copy is.'} />
       {hello.isPending ?
         <div className="skeleton h-40" />
       : !capable ?
@@ -38,7 +38,7 @@ export const SyncPage = () => {
         </div>
       : <div className="space-y-4">
           <OutsideChanges />
-          <Rounds vaults={vaults} serverNow={query.data.now} at={query.dataUpdatedAt} named />
+          <Rounds vaults={vaults} serverNow={query.data.now} at={query.dataUpdatedAt} live={live} named />
           <Panel title="Copies" description="How complete each vault is at every provider. Looking costs no request to one.">
             <div className="divide-y divide-line/60" data-testid="sync-copies">
               {vaults.map(vault => (

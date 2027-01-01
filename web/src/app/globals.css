@@ -356,6 +356,17 @@
     transition-duration: var(--duration-slow) !important;
     transition-timing-function: var(--curve-enter) !important;
   }
+  /* They stand above a bar with the page's buttons (Save changes): one that says "Settings saved" must not lie on the next save. */
+  [data-sonner-toaster] {
+    --toasts: 24px;
+    transition: bottom var(--duration-base) var(--curve-enter);
+  }
+  :root:has([data-bottom-bar]:not([data-leaving])) [data-sonner-toaster] {
+    --toasts: 6rem;
+    @media (width < 40rem) {
+      --toasts: 10rem;
+    }
+  }
 
     html {
         background: var(--bg);

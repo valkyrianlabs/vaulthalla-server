@@ -3,11 +3,14 @@
 import { Toaster as Sonner } from 'sonner'
 import { DrawnCheck } from '@/components/ui/DrawnCheck'
 
+// Above a bar that stands at the bottom of a page (globals.css, --toasts): what was saved doesn't lie on the button for the next time.
 export const Toaster = () => (
   <Sonner
     theme="dark"
     position="bottom-right"
     gap={8}
+    offset={{ bottom: 'var(--toasts)' }}
+    mobileOffset={{ bottom: 'var(--toasts)' }}
     icons={{ success: <DrawnCheck className="size-5" /> }}
     toastOptions={{
       classNames: {

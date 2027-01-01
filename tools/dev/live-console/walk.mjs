@@ -107,7 +107,8 @@ try {
         .then(() => `${Date.now() - began} ms`, () => 'still loading after 15 s')
       await page.waitForTimeout(1_500)
       const file = path.join(OUT, `${at.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'home'}-${width}`)
-      await page.screenshot({ path: `${file}.png`, fullPage: true })
+      // The whole page is a taller window, in which entry animations run again: without this the sidebar's entries are missing.
+      await page.screenshot({ path: `${file}.png`, fullPage: true, animations: 'disabled' })
       // A dialog lies outside of main.
       fs.writeFileSync(`${file}.txt`, (await page.locator('main, [role=dialog]').allInnerTexts()).join('\n\n'))
       console.log(at, `${file}.png`, settled)

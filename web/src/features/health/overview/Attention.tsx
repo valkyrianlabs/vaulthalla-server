@@ -88,7 +88,7 @@ const Card = ({
                 </p>
               </div>
             ) : (
-              <div className="flex flex-col gap-x-6 gap-y-2.5 lg:flex-row lg:items-center">
+              <div className="flex flex-col gap-x-6 gap-y-2.5 xl:flex-row xl:items-center">
                 <div className="min-w-0 flex-1">
                   <button type="button" onClick={inspect} className="group block w-full text-left" aria-haspopup="dialog">
                     <span className="flex items-center gap-1.5">
@@ -104,7 +104,7 @@ const Card = ({
                     {[openedAt ? openText(openedAt) : null, finding.state === 'active' ? null : stateText(finding)].filter(Boolean).join(' · ') || null}
                   </p>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5 max-lg:-ml-2.5 max-lg:has-[>a]:ml-0 empty:hidden">
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5 max-xl:-ml-2.5 max-xl:has-[>a]:ml-0 empty:hidden">
                   <FindingControls finding={finding} actions={actions} />
                 </div>
               </div>

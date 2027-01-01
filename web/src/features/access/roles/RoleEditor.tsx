@@ -353,7 +353,7 @@ const RoleForm = ({
       </div>
 
       {editable && (creating || dirty || error || lately) ? (
-        <div className="glass-strong sticky bottom-4 z-30 mt-6 flex flex-wrap items-center gap-3 rounded-card px-4 py-3">
+        <div data-bottom-bar className="glass-strong sticky bottom-4 z-30 mt-6 flex flex-wrap items-center gap-3 rounded-card px-4 py-3">
           <span className="min-w-0 flex-1 text-sm text-fg-subtle">
             {creating ? (
               <>
