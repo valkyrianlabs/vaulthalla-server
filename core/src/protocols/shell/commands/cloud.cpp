@@ -333,7 +333,7 @@ CommandResult handleRecovery(const CommandCall& call) {
     if (is("enroll")) return handleRecoveryEnroll(subcall);
     if (is("status")) return handleRecoveryStatus(subcall);
     if (is("unenroll")) return handleRecoveryUnenroll(subcall);
-    return invalid(call.constructFullArgs(), "Unknown cloud recovery subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handleKeyStatus(const CommandCall& call) {
@@ -395,7 +395,7 @@ CommandResult handleKey(const CommandCall& call) {
     if (is("confirm-policy")) return handleKeyConfirmPolicy(subcall);
     if (is("refresh")) return handleKeyRefresh(subcall);
     if (is("forget")) return handleKeyForget(subcall);
-    return invalid(call.constructFullArgs(), "Unknown cloud key subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 namespace storage = ::vh::ops::cloud_storage;
@@ -591,7 +591,7 @@ CommandResult handleStorage(const CommandCall& call) {
                      [&] { return storage::billingHandoff(subcall.user, kind, plan, storageChannel()); },
                      [](const storage::Handoff& h) { return "Open this address in a browser:\n" + h.url + "\n"; });
     }
-    return invalid(call.constructFullArgs(), "Unknown cloud storage subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 namespace relay = ::vh::ops::cloud_relay;
@@ -630,7 +630,7 @@ CommandResult handleRelay(const CommandCall& call) {
         validatePositionals(subcall, resolveUsage({"cloud", "relay", "disable"}));
         return runOp("cloud relay disable", [&] { return relay::disable(subcall.user, relayChannel()); }, render);
     }
-    return invalid(call.constructFullArgs(), "Unknown cloud relay subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handleCloud(const CommandCall& call) {
@@ -644,7 +644,7 @@ CommandResult handleCloud(const CommandCall& call) {
     if (is("key")) return handleKey(subcall);
     if (is("storage")) return handleStorage(subcall);
     if (is("relay")) return handleRelay(subcall);
-    return invalid(call.constructFullArgs(), "Unknown cloud subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

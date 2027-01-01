@@ -535,7 +535,7 @@ CommandResult handlePolicy(const CommandCall& call) {
             return std::string("Updated linked account role.\n");
         }, [](const std::string& result) { return result; });
     }
-    return invalid(call.constructFullArgs(), "Unknown peer policy subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handlePeer(const CommandCall& call) {
@@ -559,7 +559,7 @@ CommandResult handlePeer(const CommandCall& call) {
     if (is("rename")) return handleRename(subcall);
     if (is("unlink")) return handleUnlink(subcall);
     if (is("policy")) return handlePolicy(subcall);
-    return invalid(call.constructFullArgs(), "Unknown peer subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

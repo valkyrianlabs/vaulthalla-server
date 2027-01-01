@@ -272,7 +272,7 @@ CommandResult handle(const CommandCall& call) {
     if (isCommandMatch({"trash", "empty"}, sub)) return empty(subcall);
     if (isCommandMatch({"trash", "keep"}, sub)) return keep(subcall);
     if (isCommandMatch({"trash", "server"}, sub)) return server(subcall);
-    return invalid(call.constructFullArgs(), "Unknown trash subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

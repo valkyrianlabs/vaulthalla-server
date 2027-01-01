@@ -68,7 +68,7 @@ CommandResult snHandle(const CommandCall& call) {
     if (isCommandMatch({"snapshot", "create"}, sub)) return snCreate(subcall);
     if (isCommandMatch({"snapshot", "list"}, sub)) return snList(subcall);
     if (isCommandMatch({"snapshot", "delete"}, sub)) return snDelete(subcall);
-    return invalid(call.constructFullArgs(), "Unknown snapshot subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

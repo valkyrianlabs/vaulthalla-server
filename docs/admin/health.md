@@ -82,6 +82,9 @@ vh health events --since 7d
 vh health events --since "2026-12-30 14:00" --until "2026-12-30 16:00"
 ```
 
+A changed setting is told by its name in `config.yaml` with its old and its new value, such as
+`cooper changed device_server.remote from off to on`. The value of a secret is left out.
+
 `vh vault sync runs <vault>` lists the runs of one vault, with what each did and the error it ended with.
 
 `vh health events` says what happened near a time, not what caused what. Findings are checked every minute, whether or not anybody looks, so
@@ -168,7 +171,7 @@ to.
 | `system.db.critical` | The database is in a critical state: 95% of its connections are in use, or a transaction has been open for a day | error | Health › Database |
 | `system.db.warning` | The database needs attention: 80% of its connections are in use, a transaction has been open for an hour, or there was a deadlock in the last 24 hours. How well PostgreSQL caches is shown, but never a finding | warning | Health › Database |
 | `system.retention.overdue` | Cleanup is overdue | error | Health › Storage |
-| `system.retention.warning` | Records are past their cleanup time | warning | Health › Storage |
+| `system.retention.warning` | Records are past their cleanup time, and the cleanups of the last two days (for the trash, of the last day) left them | warning | Health › Storage |
 | `system.retention.unknown` | Retention state is unavailable | warning | Health › Storage |
 | `system.operations.stalled` | An operation or upload has stalled | error | Health › Activity |
 | `system.operations.failed_recent` | Operations failed in the last day | warning | Health › Activity |

@@ -1,7 +1,6 @@
 #include "stats/model/RetentionStats.hpp"
 
 #include <algorithm>
-#include <limits>
 #include <nlohmann/json.hpp>
 
 namespace vh::stats::model {
@@ -43,7 +42,6 @@ std::vector<RetentionConcern> retentionConcerns(const RetentionStats& stats) {
                                            .backlog = {.kind = "backlog", .id = id, .name = name,
                                                        .detail = health::describe(evidence)}});
     };
-    constexpr auto never = std::numeric_limits<std::uint64_t>::max();
     check("trash", "Trash", "Files in the trash past their time", "overdue", "count", stats.trashedFilesPastRetentionCount, 100, true);
     check("trash", "Trash", "Trash past its time", "overdue_bytes", "bytes", stats.trashedBytesPastRetention, 1024ull * 1024 * 1024, false);
     check("sync_events", "Sync history", "Sync runs past their time", "sync_backlog", "count", stats.syncEventsPastRetentionCount,
@@ -51,9 +49,15 @@ std::vector<RetentionConcern> retentionConcerns(const RetentionStats& stats) {
     check("audit_events", "Audit trail", "Audit events past their time", "audit_backlog", "count",
           stats.auditLogEntriesPastRetentionCount, 1000, true);
     check("preview_cache", "Preview cache", "Expired previews", "cache_expired", "count", stats.cacheEntriesExpired, 1000, true);
-    if (stats.cacheMaxSizeBytes > 0)
-        check("preview_cache", "Preview cache", "Preview cache size", "cache_bytes", "bytes", stats.cacheBytesTotal, stats.cacheMaxSizeBytes, false);
-    check("preview_cache", "Preview cache", "Previews that could go", "cache_candidates", "count", stats.cacheEvictionCandidates, never, true);
+    // Above its limit until the next round is how the cache works. What was there before the last rounds would fit if they had run.
+    if (stats.cacheMaxSizeBytes > 0 && stats.cacheBytesSettled > stats.cacheMaxSizeBytes) {
+        const health::Evidence evidence{.rule = "retention.cache_bytes", .label = "Size of the previews from before the last cleanups",
+                                        .value = static_cast<double>(stats.cacheBytesSettled), .unit = "bytes", .comparison = "gt",
+                                        .threshold = static_cast<double>(stats.cacheMaxSizeBytes)};
+        overdue.push_back({.severity = "error", .evidence = evidence,
+                           .backlog = {.kind = "backlog", .id = "preview_cache", .name = "Preview cache",
+                                       .detail = health::describe(evidence)}});
+    }
     if (const auto limit = twiceDaysAsSeconds(stats.auditLogRetentionDays);
         stats.oldestAuditLogAgeSeconds && *stats.oldestAuditLogAgeSeconds > limit) {
         const health::Evidence evidence{.rule = "retention.audit_age", .label = "Age of the oldest audit event",

@@ -85,6 +85,6 @@ namespace vh::protocols::shell::commands::rbac::roles::vault {
         if (is_vault_role_match("info", sub)) return handle_info(subcall);
         if (is_vault_role_match("list", sub)) return handle_list(subcall);
 
-        return invalid(call.constructFullArgs(), "Unknown vault roles subcommand: '" + std::string(sub) + "'");
+        return unknownSubcommand(call, sub);
     }
 }

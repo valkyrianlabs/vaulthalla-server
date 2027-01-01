@@ -30,7 +30,7 @@ CommandResult handleSetup(const CommandCall& call) {
     if (isSetupMatch("guide", sub)) return setup::handleGuide(subcall);
     if (isSetupMatch("change", sub)) return setup::handleChange(subcall);
 
-    return invalid(call.constructFullArgs(), "Unknown setup subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

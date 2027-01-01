@@ -1,0 +1,6 @@
+- Fix: storage and budget findings, their subjects and vh status name vaults instead of their ids
+- Fix: audit events ops.config say who changed which setting, from what to what, instead of a section's JSON
+- Fix: trend operations_failed counts each failure in the five minutes it happened in
+- Fix: retention backlogs count only what two days of cleanups left; the preview cache's limit is judged by what was there before then
+- Fix: an unknown command or subcommand answers with the nearest ones instead of the help
+- stats.vault.sync.runs: new remote_name; duration_seconds is null for a run that the server's stop cut short

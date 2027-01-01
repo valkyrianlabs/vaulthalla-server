@@ -119,6 +119,7 @@ std::vector<WsModel> statsVaultModels() {
         {statsUint("id"), str("run_uuid"),
          statsNullable(statsUint("remote_id")).desc("The bucket it synced with (the vault's remote); null for a local vault, or "
                                                     "when the remote is gone."),
+         statsNullable(str("remote_name")).opt().desc("That remote's name in the vault, such as b2."),
          str("status").oneOf({"pending", "running", "success", "stalled", "error", "cancelled"}),
          str("trigger").oneOf({"schedule", "manual", "startup", "webhook", "retry"}).desc(
              "What started it: manual, a person; webhook, the bucket's own notifications; schedule, the server by itself, "
@@ -127,7 +128,7 @@ std::vector<WsModel> statsVaultModels() {
          statsUint("started_at").desc("Epoch seconds."),
          statsNullable(statsUint("ended_at")).desc("null: it hasn't ended. One that the server's stop cut short ends at its last heartbeat."),
          statsNullable(statsUint("heartbeat_at")).desc("When it last gave a sign of life."),
-         statsNullable(statsUint("duration_seconds")).desc("null without ended_at."),
+         statsNullable(statsUint("duration_seconds")).desc("null without ended_at, and when the server's stop cut the run short: nobody saw it end."),
          statsUint("num_ops_total").desc("What it did, however it ended; what it put off (a limit, files that wait) isn't counted."),
          statsUint("num_failed_ops"), statsUint("num_conflicts"), statsUint("bytes_up"), statsUint("bytes_down"),
          statsNullable(str("error_code")),

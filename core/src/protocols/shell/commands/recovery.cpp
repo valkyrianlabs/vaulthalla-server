@@ -425,7 +425,7 @@ CommandResult rcHandle(const CommandCall& call) {
     if (isCommandMatch({"recovery", "restore"}, sub)) return rcRestore(subcall);
     if (isCommandMatch({"recovery", "delete"}, sub)) return rcDelete(subcall);
     if (isCommandMatch({"recovery", "costs"}, sub)) return rcCosts(subcall);
-    return invalid(call.constructFullArgs(), "Unknown recovery subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 template <typename T>

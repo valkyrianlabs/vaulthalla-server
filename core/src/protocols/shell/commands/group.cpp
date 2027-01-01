@@ -133,7 +133,7 @@ static CommandResult handle_group_user(const CommandCall& call) {
     if (isGroupUserMatch("add", action)) return handle_group_add_user(subcall);
     if (isGroupUserMatch("remove", action)) return handle_group_remove_user(subcall);
     if (isGroupUserMatch("list", action)) return handle_group_list_users(subcall);
-    return invalid(call.constructFullArgs(), "Unknown group user action: '" + std::string(action) + "'");
+    return unknownSubcommand(call, action);
 }
 
 static bool isGroupMatch(const std::string& cmd, const std::string_view input) {
@@ -153,7 +153,7 @@ static CommandResult handle_group(const CommandCall& call) {
     if (isGroupMatch("list", sub)) return handle_group_list(subcall);
     if (isGroupMatch("user", sub)) return handle_group_user(subcall);
 
-    return invalid(call.constructFullArgs(), "Unknown group subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 void commands::registerGroupCommands(const std::shared_ptr<Router>& r) {

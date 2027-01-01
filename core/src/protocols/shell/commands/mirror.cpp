@@ -1239,7 +1239,7 @@ CommandResult handleOpaque(const CommandCall& call) {
                 return text;
             });
     }
-    return invalid(call.constructFullArgs(), "Unknown mirror opaque subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 // A linked server's keyed mirror retention settings here (vh mirror retain-default).
@@ -1321,7 +1321,7 @@ CommandResult handleMirror(const CommandCall& call) {
     if (is("takeover")) return handleTakeover(subcall);
     if (is("relink")) return handleRelink(subcall);
     if (is("opaque")) return handleOpaque(subcall);
-    return invalid(call.constructFullArgs(), "Unknown mirror subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

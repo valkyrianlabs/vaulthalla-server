@@ -44,7 +44,7 @@ CommandResult handleTeardown(const CommandCall& call) {
     if (isTeardownMatch("nginx", sub)) return handleTeardownNginx(subcall);
     if (isTeardownMatch("db", sub)) return handleTeardownDb(subcall);
 
-    return invalid(call.constructFullArgs(), "Unknown teardown subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

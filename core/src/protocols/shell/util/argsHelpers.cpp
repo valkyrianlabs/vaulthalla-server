@@ -19,6 +19,10 @@
 #include <cctype>
 #include <algorithm>
 #include <limits>
+#include <numeric>
+#include <string_view>
+#include <utility>
+#include <vector>
 #include <charconv>
 #include <cstdint>
 #include <cstdio>
@@ -39,6 +43,88 @@ std::string yesNo(const bool value) { return value ? "yes" : "no"; }
 CommandResult invalid(const std::vector<std::string>& args, std::string msg) {
     const auto usageManager = runtime::Deps::get().shellUsageManager;
     return {2, usageManager->renderHelp(args), std::move(msg)};
+}
+
+namespace {
+
+// How many letters to change, add or leave out to get from one to the other.
+std::size_t lettersApart(const std::string_view a, const std::string_view b) {
+    std::vector<std::size_t> row(b.size() + 1);
+    std::iota(row.begin(), row.end(), 0);
+    for (std::size_t i = 1; i <= a.size(); ++i) {
+        auto diagonal = std::exchange(row[0], i);
+        for (std::size_t j = 1; j <= b.size(); ++j)
+            diagonal = std::exchange(row[j], std::min({row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1)}));
+    }
+    return row.back();
+}
+
+// The subcommands that `word` is most likely meant for, the nearest first: at most three, none when it is like none of them.
+std::vector<std::string> nearestSubcommands(const CommandUsage& group, const std::string& word) {
+    std::vector<std::pair<std::size_t, std::string>> near;
+    for (const auto& child : group.subcommands) {
+        std::optional<std::size_t> best;
+        for (const auto& alias : child->aliases) {
+            const auto apart = lettersApart(word, alias);
+            const bool begins = word.size() >= 2 && alias.size() >= 2 && (alias.starts_with(word) || word.starts_with(alias));
+            if (begins || apart <= std::max<std::size_t>(1, std::min(word.size(), alias.size()) / 3))
+                best = std::min(best.value_or(apart), apart);
+        }
+        // One letter for another of a one-letter word is no likeness.
+        if (best && (word.size() > 1 || *best == 0)) near.emplace_back(*best, child->primary());
+    }
+    std::ranges::stable_sort(near, {}, &std::pair<std::size_t, std::string>::first);
+    std::vector<std::string> out;
+    for (auto& [apart, name] : near)
+        if (out.size() < 3) out.push_back(std::move(name));
+    return out;
+}
+
+}
+
+CommandResult unknownSubcommand(const CommandCall& call, const std::string_view sub, const std::string& note) {
+    const auto lower = [](std::string text) {
+        std::ranges::transform(text, text.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return text;
+    };
+    const std::string word(sub);
+    auto group = runtime::Deps::get().shellUsageManager->root();
+    std::string path = "vh";
+    if (const auto name = lower(call.name); word != call.name || !call.original_positionals.empty()) {
+        auto top = group->findSubcommand(name);
+        if (!top && name.ends_with('s')) top = group->findSubcommand(name.substr(0, name.size() - 1));   // vh vaults
+        if (top) {
+            group = top;
+            path += " " + group->primary();
+            // Arguments may stand between the subcommands (s3-gateway creds scope <credential> set).
+            for (const auto& positional : call.original_positionals) {
+                if (auto child = group->findSubcommand(positional)) {
+                    group = std::move(child);
+                    path += " " + group->primary();
+                } else if (positional == word) {
+                    break;
+                }
+            }
+        }
+    }
+    const bool top = path == "vh";
+    if (word.empty()) return invalid(call.constructFullArgs(), path + ": which subcommand?");
+
+    auto text = path + ": unknown " + (top ? "command" : "subcommand") + " '" + word + "'.";
+    const auto listed = [](const std::vector<std::string>& names, const std::string& last) {
+        std::string out;
+        for (std::size_t i = 0; i < names.size(); ++i) out += (i == 0 ? "" : i + 1 == names.size() ? last : ", ") + names[i];
+        return out;
+    };
+    if (const auto near = nearestSubcommands(*group, lower(word)); !near.empty()) {
+        text += " Did you mean " + listed(near, " or ") + "?";
+    } else if (!top && !group->subcommands.empty()) {
+        std::vector<std::string> all;
+        for (const auto& child : group->subcommands) all.push_back(child->primary());
+        text += " There " + std::string(all.size() == 1 ? "is " : "are ") + listed(all, " and ") + ".";
+    }
+    if (!note.empty()) text += " " + note;
+    return invalid(text + " See: " + path + " --help");
 }
 
 CommandResult usage(const std::vector<std::string>& args) {

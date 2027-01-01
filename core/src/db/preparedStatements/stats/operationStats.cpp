@@ -234,38 +234,36 @@ void vh::db::Connection::initPreparedOperationStats() const {
         )SQL"
     );
 
-    // What failed from $1 until $2 (epoch seconds), as failed_operations_24h counts it.
+    // What failed from $1 until $2 (epoch seconds), as failed_operations_24h counts it, in each $3 seconds.
     conn_->prepare("operation_stats.system_failed_between",
         R"SQL(
-            SELECT
-                (SELECT COUNT(*) FROM operations
-                 WHERE status = 'error'
-                   AND COALESCE(completed_at, created_at)::timestamptz >= to_timestamp($1::bigint)
-                   AND COALESCE(completed_at, created_at)::timestamptz < to_timestamp($2::bigint))
-                +
-                (SELECT COUNT(*) FROM share_upload
-                 WHERE status = 'failed'
-                   AND COALESCE(completed_at, started_at) >= to_timestamp($1::bigint)
-                   AND COALESCE(completed_at, started_at) < to_timestamp($2::bigint));
+            SELECT floor(EXTRACT(EPOCH FROM failed.at) / $3::bigint)::bigint * $3::bigint AS slot, COUNT(*)
+            FROM (
+                SELECT COALESCE(completed_at, created_at)::timestamptz AS at FROM operations WHERE status = 'error'
+                UNION ALL
+                SELECT COALESCE(completed_at, started_at) FROM share_upload WHERE status = 'failed'
+            ) failed
+            WHERE failed.at >= to_timestamp($1::bigint) AND failed.at < to_timestamp($2::bigint)
+            GROUP BY slot;
         )SQL"
     );
 
     conn_->prepare("operation_stats.vault_failed_between",
         R"SQL(
-            SELECT
-                (SELECT COUNT(*) FROM operations o
-                 JOIN fs_entry fs ON fs.id = o.fs_entry_id
-                 WHERE fs.vault_id = $3
-                   AND o.status = 'error'
-                   AND COALESCE(o.completed_at, o.created_at)::timestamptz >= to_timestamp($1::bigint)
-                   AND COALESCE(o.completed_at, o.created_at)::timestamptz < to_timestamp($2::bigint))
-                +
-                (SELECT COUNT(*) FROM share_upload su
-                 JOIN share_link sl ON sl.id = su.share_id
-                 WHERE sl.vault_id = $3
-                   AND su.status = 'failed'
-                   AND COALESCE(su.completed_at, su.started_at) >= to_timestamp($1::bigint)
-                   AND COALESCE(su.completed_at, su.started_at) < to_timestamp($2::bigint));
+            SELECT floor(EXTRACT(EPOCH FROM failed.at) / $3::bigint)::bigint * $3::bigint AS slot, COUNT(*)
+            FROM (
+                SELECT COALESCE(o.completed_at, o.created_at)::timestamptz AS at
+                FROM operations o
+                JOIN fs_entry fs ON fs.id = o.fs_entry_id
+                WHERE fs.vault_id = $4 AND o.status = 'error'
+                UNION ALL
+                SELECT COALESCE(su.completed_at, su.started_at)
+                FROM share_upload su
+                JOIN share_link sl ON sl.id = su.share_id
+                WHERE sl.vault_id = $4 AND su.status = 'failed'
+            ) failed
+            WHERE failed.at >= to_timestamp($1::bigint) AND failed.at < to_timestamp($2::bigint)
+            GROUP BY slot;
         )SQL"
     );
 }

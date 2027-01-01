@@ -38,6 +38,8 @@ std::optional<double> firstMetricValue(const MetricSample& sample) {
 
 RollupPoint rollupFromMetricSample(const MetricSample& sample) {
     const auto fallback = firstMetricValue(sample);
+    // What is only a delta happened before the window's end: a window that ends with a rollup's belongs to that rollup, not the next.
+    const bool onlyDelta = sample.deltaValue && !fallback && sample.windowEnd > sample.windowStart;
     return {
         .scope = sample.scope,
         .vaultId = sample.vaultId,
@@ -46,7 +48,7 @@ RollupPoint rollupFromMetricSample(const MetricSample& sample) {
         .seriesLabel = sample.seriesLabel,
         .unit = sample.unit,
         .snapshotType = sample.snapshotType,
-        .windowEnd = sample.windowEnd,
+        .windowEnd = onlyDelta ? sample.windowEnd - 1 : sample.windowEnd,
         .valueMin = sample.valueMin ? sample.valueMin : fallback,
         .valueAvg = sample.valueAvg ? sample.valueAvg : fallback,
         .valueMax = sample.valueMax ? sample.valueMax : fallback,

@@ -319,7 +319,7 @@ CommandResult handleProviderResend(const CommandCall& call) {
     if (isCommandMatch({"email", "provider", "resend", "set"}, sub))
         return handleProviderResendSet(subcall);
 
-    return invalid(call.constructFullArgs(), "Unknown email provider resend subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handleProviderSes(const CommandCall& call) {
@@ -330,7 +330,7 @@ CommandResult handleProviderSes(const CommandCall& call) {
     if (isCommandMatch({"email", "provider", "ses", "set"}, sub))
         return handleProviderSesSet(subcall);
 
-    return invalid(call.constructFullArgs(), "Unknown email provider ses subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handleProvider(const CommandCall& call) {
@@ -345,7 +345,7 @@ CommandResult handleProvider(const CommandCall& call) {
     if (isCommandMatch({"email", "provider", "use"}, sub))
         return handleProviderUse(subcall);
 
-    return invalid(call.constructFullArgs(), "Unknown email provider subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handleSet(const CommandCall& call) {
@@ -806,7 +806,7 @@ CommandResult handleEmail(const CommandCall& call) {
     if (isCommandMatch({"email", "test"}, sub)) return handleTest(subcall);
     if (isCommandMatch({"email", "history"}, sub)) return handleHistory(subcall);
 
-    return invalid(call.constructFullArgs(), "Unknown email subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

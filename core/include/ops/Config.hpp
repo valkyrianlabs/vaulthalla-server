@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <string>
+#include <vector>
 #include <nlohmann/json.hpp>
 
 // Daemon settings writes, shared by ws settings.update / email.config.update, `vh email ...` and
@@ -46,6 +47,15 @@ Config setPricingSourcePolicy(const Actor& actor, vh::config::PricingSourcePolic
 // trash.* (ops::trash::setServer, which says first what goes). Not part of saveSettings: a document that leaves it out, or a
 // client from before it, changes nothing there.
 void setTrash(const Actor& actor, const vh::config::TrashConfig& trash);
+
+// What a saved change says in the audit trail and in `vh health events`, one per section of config.yaml that differs, by the settings'
+// names there: "sharing.enable_anonymous from on to off", "device_server: port from 36972 to 40000, remote from off to on". The value of
+// a secret is never in it. Only the sections nobody else tells about: email, auth and trash have events of their own.
+struct ToldChange {
+    std::string settings;   // comma separated, for the event's details
+    std::string text;
+};
+[[nodiscard]] std::vector<ToldChange> changesInWords(const Config& was, const Config& now);
 
 // Refuses an invalid document (throws ops::Invalid) without touching anything. preview.derive.helper_dir is
 // read-only: a document that changes it is invalid (config.yaml only).

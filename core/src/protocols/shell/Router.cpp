@@ -214,7 +214,7 @@ CommandResult Router::executeLine(const std::string& line, const std::shared_ptr
     log::Registry::shell()->debug("[Router] Executing command: '{}'", canonical);
 
     if (!commands_.contains(canonical))
-        return invalid(call.constructFullArgs(), fmt::format("[Router] Unknown command or alias: {}", call.name));
+        return unknownSubcommand(call, call.name);
 
     const auto& info = commands_.at(canonical);
     // `--help` (or -h, -?) anywhere on a line shows the help of the command it names and runs nothing. It used to reach

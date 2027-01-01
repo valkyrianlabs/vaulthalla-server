@@ -232,7 +232,7 @@ CommandResult handle_vault_recovery(const CommandCall& call) {
     if (isCommandMatch({"vault", "recovery", "set"}, sub)) return vrSet(subcall);
     if (isCommandMatch({"vault", "recovery", "suspend"}, sub)) return vrSuspend(subcall);
     if (isCommandMatch({"vault", "recovery", "disclosure"}, sub)) return vrDisclosure(subcall);
-    return invalid(call.constructFullArgs(), "Unknown vault recovery subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

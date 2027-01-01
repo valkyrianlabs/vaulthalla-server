@@ -88,7 +88,7 @@ CommandResult handle_vault_storage(const CommandCall& call) {
     if (call.positionals.empty() || hasKey(call, "help") || hasKey(call, "h")) return usage(call.constructFullArgs());
     const auto [sub, subcall] = descend(call);
     if (!isCommandMatch({"vault", "storage", "probe"}, sub))
-        return invalid(call.constructFullArgs(), "Unknown vault storage subcommand: '" + std::string(sub) + "'");
+        return unknownSubcommand(call, sub);
     if (subcall.positionals.empty()) return usage(subcall.constructFullArgs());
     const auto book = resolveUsage({"vault", "storage", "probe"});
     validatePositionals(subcall, book);

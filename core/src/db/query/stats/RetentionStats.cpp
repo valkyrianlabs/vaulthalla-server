@@ -4,6 +4,7 @@
 #include "db/Transactions.hpp"
 #include "stats/model/RetentionStats.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <pqxx/pqxx>
 
@@ -50,9 +51,18 @@ void applyRetentionStatsRow(RetentionModel& stats, pqxx::row_ref row) {
     stats.cacheBytesTotal = retentionStatsUInt64(row, "cache_bytes_total");
     stats.cacheEvictionCandidates = retentionStatsUInt64(row, "cache_eviction_candidates");
     stats.cacheEntriesExpired = retentionStatsUInt64(row, "cache_entries_expired");
+    stats.cacheBytesSettled = retentionStatsUInt64(row, "cache_bytes_settled");
 }
 
 std::int64_t serverTrashSeconds() { return config::Registry::trash().keep.count(); }
+
+// How long something may be past its time before cleanup is behind: until the cleanup that should have taken it, and another one after
+// it, had their turn. The audit trail's runs once a day, the sync history's every services.db_sweeper.sweep_interval_minutes, the
+// preview cache's every quarter of an hour.
+std::int64_t cleanupGraceSeconds() {
+    return std::max<std::int64_t>(2 * 86400, 2 * 60 * static_cast<std::int64_t>(
+                                                     config::Registry::get().services.db_sweeper.sweep_interval_minutes));
+}
 
 std::uint64_t daysOf(const std::int64_t seconds) { return static_cast<std::uint64_t>((seconds + 86399) / 86400); }
 
@@ -74,6 +84,7 @@ pqxx::params retentionStatsQueryParams(const RetentionModel& stats) {
         stats.auditLogRetentionDays,
         stats.cacheExpiryDays,
         stats.cacheMaxSizeBytes,
+        cleanupGraceSeconds(),
     };
 }
 
@@ -85,6 +96,7 @@ pqxx::params retentionStatsQueryParamsForVault(const RetentionModel& stats, cons
         stats.auditLogRetentionDays,
         stats.cacheExpiryDays,
         stats.cacheMaxSizeBytes,
+        cleanupGraceSeconds(),
     };
 }
 

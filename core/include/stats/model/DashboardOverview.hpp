@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -193,25 +194,30 @@ void addPricingSourceFinding(DashboardCardSummary& card, bool decisionNeeded);
 // no vault backends and no opaque vault (a server hosting only opaque vaults has vaults, just no backends).
 void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats& stats);
 
+// Vaults by id (db::query::vault::Vault::names). A finding names a vault as people do, in its message and its subjects; one that
+// isn't in here is told by its number.
+using VaultNames = std::map<std::uint32_t, std::string>;
+
 // The rule for bucket vaults (.claude/context/bucket-rule.md): system.storage.bucket_stopped, an error: vaults whose bucket isn't
 // the one they knew; system.storage.files_unsent, a warning: files that wait because of the rule, by vault; and
 // system.storage.never_sent, a notice for a week: what upgraded mirrors send for the first time.
 // system.storage.server_joined, a notice for a week: vaults that take another server's changes since (vh vault join).
 void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& stopped,
                        const std::vector<db::query::sync::BucketRule::Finding>& held,
-                       const std::vector<db::query::sync::BucketRule::Finding>& neverSent, const std::vector<uint32_t>& joined);
+                       const std::vector<db::query::sync::BucketRule::Finding>& neverSent, const std::vector<uint32_t>& joined,
+                       const VaultNames& names = {});
 
 // system.storage.local_limit_unmet: the vaults with more on this server's disk than their limit, and nothing left that may
 // be freed (vault/LocalSpace.hpp).
-// system.storage.outside_changes: what sync::outside::pressing found. Vaults by their id, no file's name.
-void addOutsideChangesFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::OutsideChange::Event>& events);
+// system.storage.outside_changes: what sync::outside::pressing found. Never a file's name.
+void addOutsideChangesFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::OutsideChange::Event>& events, const VaultNames& names = {});
 // system.storage.low_disk: a warning, and an error once new files are refused.
 void addLowDiskFinding(DashboardCardSummary& card, const std::optional<trash::DiskState>& state);
-void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<db::query::fs::LocalSpace::Unmet>& vaults);
+void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<db::query::fs::LocalSpace::Unmet>& vaults, const VaultNames& names = {});
 // Files that are neither on this server's disk nor in a bucket, as the last sync passes found.
-void addFilesLostFinding(DashboardCardSummary& card, const std::vector<db::query::fs::LocalSpace::LostFile>& files);
+void addFilesLostFinding(DashboardCardSummary& card, const std::vector<db::query::fs::LocalSpace::LostFile>& files, const VaultNames& names = {});
 // Files stored in the cloud (hybrid vaults) that stay on the disk for a reason somebody has to see to.
-void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vault::local_space::Stuck>& vaults);
+void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vault::local_space::Stuck>& vaults, const VaultNames& names = {});
 // system.storage.sync_failing: the vaults whose sync keeps failing (db::query::sync::Event::vaultsFailing).
 void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<db::query::sync::Event::Failing>& vaults);
 // system.storage.sync_stalling, a warning: the vaults with a bucket whose every recent sync stalled, each with the reason of the last
@@ -222,19 +228,19 @@ void addSyncStallingFinding(DashboardCardSummary& card, const std::vector<db::qu
 
 // system.storage.bucket_ahead (storage/BucketAhead.hpp): the vaults whose bucket holds a newer state than this server
 // remembers, so that nothing is written to it until a person decides.
-void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<storage::bucket_ahead::Row>& buckets);
+void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<storage::bucket_ahead::Row>& buckets, const VaultNames& names = {});
 
 // system.storage.opaque_copy_behind (#554 slice E2): one finding per node listing the accepted opaque copies on this
 // server's core side that need attention (db::query::mirror::OpaqueLinkPublish::behindSince): each failed one (a reason
 // that needs a person) at once, as an error; each only behind or publishing (still retried) once that has lasted more
 // than kOpaqueCopyBehindAfter, as a warning. Cleared once each is current again.
 inline constexpr std::chrono::hours kOpaqueCopyBehindAfter{24};
-void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<db::query::mirror::BehindLink>& links);
+void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<db::query::mirror::BehindLink>& links, const VaultNames& names = {});
 
 // system.storage.opaque_copy_removed (#554 slice G1): one finding per node, an error at once, listing the opaque copies
 // whose host's operator removed them (the core's rows ended host_removed: db::query::mirror::OpaqueLinks::removedByHost).
 // Cleared when the row is gone (swept 30 days after it ended) or a new copy of that vault is linked with that server.
-void addOpaqueCopyRemovedFinding(DashboardCardSummary& card, const std::vector<db::query::mirror::OpaqueLink>& links);
+void addOpaqueCopyRemovedFinding(DashboardCardSummary& card, const std::vector<db::query::mirror::OpaqueLink>& links, const VaultNames& names = {});
 
 // IAM Roles Anywhere, one finding per node and class:
 //   system.storage.aws_credentials_failing   AWS (or a missing certificate) refuses a configuration's session: a warning

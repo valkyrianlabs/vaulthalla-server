@@ -645,7 +645,7 @@ CommandResult handleCredsScope(const CommandCall& call) {
         return ok("S3 gateway selected vault revoked.\n");
     }
 
-    return invalid(call.constructFullArgs(), "Unknown s3-gateway creds scope action: '" + action + "'");
+    return unknownSubcommand(call, action);
 }
 
 std::string renderCredentialRoleAssignments(const db::query::s3::GatewayCredential& credential,
@@ -832,7 +832,7 @@ CommandResult handleCredsRoleOverride(const CommandCall& call) {
         return handleCredsRoleOverrideList(subcall);
     if (isCommandMatch({"s3-gateway", "creds", "role", "override", "remove"}, sub) || sub == "remove")
         return handleCredsRoleOverrideRemove(subcall);
-    return invalid(call.constructFullArgs(), "Unknown s3-gateway creds role override action: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handleCredsRole(const CommandCall& call) {
@@ -848,7 +848,7 @@ CommandResult handleCredsRole(const CommandCall& call) {
         return handleCredsRoleList(subcall);
     if (isCommandMatch({"s3-gateway", "creds", "role", "override"}, sub) || sub == "override")
         return handleCredsRoleOverride(subcall);
-    return invalid(call.constructFullArgs(), "Unknown s3-gateway creds role subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handleCreds(const CommandCall& call) {
@@ -861,7 +861,7 @@ CommandResult handleCreds(const CommandCall& call) {
     if (isCommandMatch({"s3-gateway", "creds", "revoke"}, sub)) return handleCredsRevoke(subcall);
     if (isCommandMatch({"s3-gateway", "creds", "scope"}, sub) || sub == "scope") return handleCredsScope(subcall);
     if (isCommandMatch({"s3-gateway", "creds", "role"}, sub) || sub == "role") return handleCredsRole(subcall);
-    return invalid(call.constructFullArgs(), "Unknown s3-gateway creds subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handleBucketList(const CommandCall& call) {
@@ -1012,7 +1012,7 @@ CommandResult handleBucket(const CommandCall& call) {
     if (isCommandMatch({"s3-gateway", "bucket", "create-remote-cache"}, sub) || sub == "create-remote-cache")
         return handleBucketCreateRemoteCache(subcall);
     if (isCommandMatch({"s3-gateway", "bucket", "backfill"}, sub) || sub == "backfill") return handleBucketBackfill(subcall);
-    return invalid(call.constructFullArgs(), "Unknown s3-gateway bucket subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 gw::BudgetFilter budgetFilterFromOptions(const CommandCall& call) {
@@ -1122,7 +1122,7 @@ CommandResult handleGatewayBudget(const CommandCall& call) {
     if (isCommandMatch({"s3-gateway", "budget", "disable-key-vault"}, sub) || sub == "disable-key-vault") return handleBudgetDisableKeyVault(subcall);
     if (isCommandMatch({"s3-gateway", "budget", "ledger"}, sub) || sub == "ledger") return handleBudgetLedger(subcall);
     if (isCommandMatch({"s3-gateway", "budget", "status"}, sub) || sub == "status") return handleBudgetStatus(subcall);
-    return invalid(call.constructFullArgs(), "Unknown s3-gateway budget subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 // ---- vh s3-gateway upstream ... -------------------------------------------------------------------------------------
@@ -1266,7 +1266,7 @@ CommandResult handleGwUpstream(const CommandCall& call) {
     if (isCommandMatch({"s3-gateway", "upstream", "create"}, sub)) return handleGwUpstreamCreate(subcall);
     if (isCommandMatch({"s3-gateway", "upstream", "update"}, sub)) return handleGwUpstreamUpdate(subcall);
     if (isCommandMatch({"s3-gateway", "upstream", "delete"}, sub)) return handleGwUpstreamDelete(subcall);
-    return invalid(call.constructFullArgs(), "Unknown s3-gateway upstream subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handleS3Gateway(const CommandCall& call) {
@@ -1283,7 +1283,7 @@ CommandResult handleS3Gateway(const CommandCall& call) {
         if (isGatewayMatch("bucket", sub)) return handleBucket(subcall);
         if (isGatewayMatch("upstream", sub)) return handleGwUpstream(subcall);
         if (isGatewayMatch("budget", sub) || sub == "budget") return handleGatewayBudget(subcall);
-        return invalid(call.constructFullArgs(), "Unknown s3-gateway subcommand: '" + std::string(sub) + "'");
+        return unknownSubcommand(call, sub);
     } catch (const std::exception& e) {
         return invalid(std::string("s3-gateway: ") + e.what());
     }

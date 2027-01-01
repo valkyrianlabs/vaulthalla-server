@@ -647,7 +647,7 @@ CommandResult handle_vault_remote(const CommandCall& call) {
                        isCommandMatch({"vault", "remote", "status"}, sub) ||
                        isCommandMatch({"vault", "remote", "abort"}, sub) ||
                        isCommandMatch({"vault", "remote", "catch-up"}, sub);
-    if (!known) return invalid(call.constructFullArgs(), "Unknown vault remote subcommand: '" + std::string(sub) + "'");
+    if (!known) return unknownSubcommand(call, sub);
     if (subcall.positionals.empty()) return usage(subcall.constructFullArgs());
     if (isCommandMatch({"vault", "remote", "attach"}, sub)) return d::attachCmd(subcall);
     if (isCommandMatch({"vault", "remote", "detach"}, sub)) return d::detachCmd(subcall);

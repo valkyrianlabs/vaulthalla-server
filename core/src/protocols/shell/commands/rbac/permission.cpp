@@ -14,7 +14,7 @@ namespace vh::protocols::shell::commands::rbac::permissions {
         if (sub == "admin" || sub == "a") return ok(vh::rbac::role::Admin::usage());
         if (sub == "vault" || sub == "v") return ok(vh::rbac::role::Vault::usage());
         if (sub == "vault-global" || sub == "vg") return ok(vh::rbac::role::vault::Global::usage());
-        return invalid(call.constructFullArgs(), "Unknown permission subcommand: '" + std::string(sub) + "'");
+        return unknownSubcommand(call, sub);
     }
 
     void registerCommands(const std::shared_ptr<Router>& r) {

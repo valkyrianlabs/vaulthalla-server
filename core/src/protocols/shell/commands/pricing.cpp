@@ -237,7 +237,7 @@ CommandResult handleBudget(const CommandCall& call) {
     if (isBudgetMatch("status", sub)) return handleStatus(subcall);
     if (isBudgetMatch("ledger", sub)) return handleLedger(subcall);
 
-    return invalid(call.constructFullArgs(), "pricing budget: unknown subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 // ---- the pricing source policy (#547) ----
@@ -342,7 +342,7 @@ CommandResult handleSource(const CommandCall& call) {
     const auto [sub, subcall] = descend(call);
     if (isCommandMatch({"pricing", "source", "show"}, sub)) return handleSourceShow(subcall);
     if (isCommandMatch({"pricing", "source", "set"}, sub)) return handleSourceSet(subcall);
-    return invalid(call.constructFullArgs(), "pricing source: unknown subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 CommandResult handlePricingStatus(const CommandCall& call) {
@@ -358,7 +358,7 @@ CommandResult handlePricing(const CommandCall& call) {
     if (isCommandMatch({"pricing", "source"}, sub)) return handleSource(subcall);
     if (isCommandMatch({"pricing", "status"}, sub)) return handlePricingStatus(subcall);
     if (isCommandMatch({"pricing", "budget"}, sub)) return handleBudget(subcall);
-    return invalid(call.constructFullArgs(), "pricing: unknown subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 } // namespace

@@ -5,6 +5,7 @@
 #include "db/query/stats/RetentionStats.hpp"
 #include "db/query/stats/Snapshot.hpp"
 #include "db/query/sync/Event.hpp"
+#include "db/query/vault/Vault.hpp"
 #include "fs/cache/Registry.hpp"
 #include "runtime/Deps.hpp"
 #include "stats/model/CacheStats.hpp"
@@ -169,6 +170,15 @@ std::string dashboardOverviewList(const std::vector<std::string>& parts) {
 // As a sentence names it: "photos" in quotes, or its number where the name isn't known.
 std::string dashboardOverviewVaultName(const unsigned int id, const std::string& name) {
     return name.empty() ? std::to_string(id) : "\"" + name + "\"";
+}
+
+std::string dashboardOverviewNameOf(const unsigned int id, const VaultNames& names) {
+    const auto it = names.find(id);
+    return it == names.end() ? std::string{} : it->second;
+}
+
+std::string dashboardOverviewVaultName(const unsigned int id, const VaultNames& names) {
+    return dashboardOverviewVaultName(id, dashboardOverviewNameOf(id, names));
 }
 
 std::optional<std::string> dashboardOverviewText(const std::string& value) {
@@ -597,19 +607,21 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
         return std::ranges::contains(failing, b.vault_id, &vh::db::query::sync::Event::Failing::vault_id);
     });
     addSyncStallingFinding(card, stalling);
-    addBucketAheadFinding(card, vh::db::query::vault::RemoteAhead::waiting());
+    const auto names = vh::db::query::vault::Vault::names();
+    addBucketAheadFinding(card, vh::db::query::vault::RemoteAhead::waiting(), names);
     addOpaqueCopyBehindFinding(card, vh::db::query::mirror::OpaqueLinkPublish::behindSince(
                                          static_cast<std::time_t>(dashboardOverviewUnixTimestamp()) -
                                          static_cast<std::time_t>(std::chrono::duration_cast<std::chrono::seconds>(
-                                                                      kOpaqueCopyBehindAfter).count())));
-    addOpaqueCopyRemovedFinding(card, vh::db::query::mirror::OpaqueLinks::removedByHost());
+                                                                      kOpaqueCopyBehindAfter).count())), names);
+    addOpaqueCopyRemovedFinding(card, vh::db::query::mirror::OpaqueLinks::removedByHost(), names);
     addAwsFindings(card, vh::aws::overview());
-    addLocalLimitFinding(card, vh::db::query::fs::LocalSpace::unmet());
-    addFilesLostFinding(card, vh::db::query::fs::LocalSpace::lost());
-    addCloudStaysFinding(card, vh::vault::local_space::Mover::instance()->stuck());
+    addLocalLimitFinding(card, vh::db::query::fs::LocalSpace::unmet(), names);
+    addFilesLostFinding(card, vh::db::query::fs::LocalSpace::lost(), names);
+    addCloudStaysFinding(card, vh::vault::local_space::Mover::instance()->stuck(), names);
     using BucketRule = vh::db::query::sync::BucketRule;
-    addBucketFindings(card, BucketRule::stoppedVaults(), BucketRule::held(), BucketRule::toldUnsent(), BucketRule::joinedVaults());
-    addOutsideChangesFinding(card, vh::sync::outside::pressing());
+    addBucketFindings(card, BucketRule::stoppedVaults(), BucketRule::held(), BucketRule::toldUnsent(), BucketRule::joinedVaults(),
+                      names);
+    addOutsideChangesFinding(card, vh::sync::outside::pressing(), names);
     addLowDiskFinding(card, vh::trash::diskState());
 
     return card;
@@ -770,9 +782,11 @@ std::string dashboardOverviewBudgetSeverity(const vh::storage::s3::pricing::Pric
 std::vector<health::Subject> dashboardOverviewBudgetSubjects(const vh::storage::s3::pricing::PriceBudgetDashboardStats& stats,
                                                              const std::string& severity) {
     std::vector<health::Subject> out;
+    const auto names = vh::db::query::vault::Vault::names();
     for (const auto& n : stats.active_notifications) {
         if (n.severity != severity || n.acknowledged_at || out.size() == 8) continue;
-        if (n.vault_id) out.push_back(health::vaultSubject(*n.vault_id, n.type, dashboardOverviewText(n.title)));
+        if (n.vault_id) out.push_back(health::vaultSubject(*n.vault_id, n.type, dashboardOverviewText(n.title),
+                                                          dashboardOverviewNameOf(*n.vault_id, names)));
         else out.push_back({.kind = n.provider_key ? "provider" : "budget", .id = n.provider_key.value_or(""), .reason = n.type,
                             .detail = dashboardOverviewText(n.title)});
     }
@@ -843,6 +857,7 @@ DashboardCardSummary dashboardOverviewBuildPricingVaults(const DashboardOverview
     std::map<std::uint32_t, double> totals;
     std::uint32_t overageVaults = 0;
     std::vector<health::Subject> overage;
+    const auto names = vh::db::query::vault::Vault::names();
     for (const auto& trend : stats.trends) {
         if (!trend.vault_id || trend.window_type != "monthly") continue;
         totals[*trend.vault_id] += dashboardOverviewBudgetNumber(trend.total_cost);
@@ -850,7 +865,8 @@ DashboardCardSummary dashboardOverviewBuildPricingVaults(const DashboardOverview
         ++overageVaults;
         overage.push_back(health::vaultSubject(*trend.vault_id, "projected_overage",
                                                *trend.projected_overage + " " + trend.currency + " over its budget of " +
-                                                   trend.limit.value_or("unknown") + " this month, at the current rate"));
+                                                   trend.limit.value_or("unknown") + " this month, at the current rate",
+                                               dashboardOverviewNameOf(*trend.vault_id, names)));
     }
     const auto top = std::max_element(totals.begin(), totals.end(), [](const auto& a, const auto& b) {
         return a.second < b.second;
@@ -858,7 +874,10 @@ DashboardCardSummary dashboardOverviewBuildPricingVaults(const DashboardOverview
 
     card.summary = totals.empty() ? "No vault-scoped S3 budget spend is visible." : "Vault spend trends are available.";
     dashboardOverviewAddMetric(card, "tracked_vaults", "Vaults", dashboardOverviewFormatCount(totals.size()), totals.empty() ? "info" : "healthy", static_cast<double>(totals.size()));
-    dashboardOverviewAddMetric(card, "top_vault", "Top Vault", top == totals.end() ? "none" : std::to_string(top->first), "info");
+    dashboardOverviewAddMetric(card, "top_vault", "Top Vault", top == totals.end() ? "none" : [&] {
+        const auto name = dashboardOverviewNameOf(top->first, names);
+        return name.empty() ? std::to_string(top->first) : name;
+    }(), "info");
     dashboardOverviewAddMoneyMetric(card, "top_spend", "Top Spend", top == totals.end() ? std::nullopt : std::optional<double>(top->second), stats.currency, "info");
     dashboardOverviewAddMetric(card, "projected_overage_vaults", "Overage", dashboardOverviewFormatCount(overageVaults), overageVaults == 0 ? "healthy" : "warning", overageVaults);
     if (overageVaults > 0) {
@@ -1539,7 +1558,8 @@ void addVaultBackendFindings(DashboardCardSummary& card, const StorageBackendSta
                                       : v.statusReason == "not_started"  ? "its storage did not start"
                                       : v.statusReason == "stats_failed" ? "its storage could not be read"
                                                                          : "the reason is unknown";
-            list += (list.empty() ? "" : "; ") + (v.vaultId > 0 ? "vault " + std::to_string(v.vaultId) : std::string("a vault")) + ": " + words;
+            list += (list.empty() ? "" : "; ") + (v.vaultId > 0 ? "vault " + dashboardOverviewVaultName(v.vaultId, v.vaultName)
+                                                            : std::string("a vault")) + ": " + words;
             auto subject = health::vaultSubject(v.vaultId, dashboardOverviewText(v.statusReason),
                                                 v.lastProviderError ? v.lastProviderError : std::optional(words), v.vaultName);
             if (v.vaultId == 0) subject.id.clear();
@@ -1679,7 +1699,8 @@ void addSyncStallingFinding(DashboardCardSummary& card, const std::vector<vh::db
     if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";
 }
 
-void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<vh::storage::bucket_ahead::Row>& buckets) {
+void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<vh::storage::bucket_ahead::Row>& buckets,
+                           const VaultNames& names) {
     std::vector<unsigned int> restored, copied;   // vaults, each once
     health::Why why;
     for (const auto& b : buckets) {
@@ -1687,15 +1708,15 @@ void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<vh::sto
         auto& of = b.moved() ? copied : restored;
         if (!of.empty() && of.back() == b.vault_id) continue;
         of.push_back(b.vault_id);
-        why.subjects.push_back(health::vaultSubject(b.vault_id, b.moved() ? "changed_under_this_name" : "newer_than_this_server"));
+        why.subjects.push_back(health::vaultSubject(b.vault_id, b.moved() ? "changed_under_this_name" : "newer_than_this_server",
+                                                    std::nullopt, dashboardOverviewNameOf(b.vault_id, names)));
         if (b.found_at > 0) why.subjects.back().at = static_cast<std::uint64_t>(b.found_at);
     }
     why.evidence = {health::anyOf("storage.bucket_ahead", "Buckets that wait for a decision", why.subjects.size())};
-    const auto subject = [](const std::vector<unsigned int>& ids) {
-        std::string list;
-        for (std::size_t i = 0; i < ids.size(); ++i)
-            list += (i == 0 ? "" : i + 1 == ids.size() ? " and " : ", ") + std::to_string(ids[i]);
-        return (ids.size() == 1 ? "The bucket of vault " : "The buckets of vaults ") + list;
+    const auto subject = [&names](const std::vector<unsigned int>& ids) {
+        std::vector<std::string> list;
+        for (const auto id : ids) list.push_back(dashboardOverviewVaultName(id, names));
+        return (ids.size() == 1 ? "The bucket of vault " : "The buckets of vaults ") + dashboardOverviewList(list);
     };
     std::string message;
     if (!copied.empty())
@@ -1712,15 +1733,17 @@ void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<vh::sto
     card.severity = "error";
 }
 
-void addOutsideChangesFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::OutsideChange::Event>& events) {
+void addOutsideChangesFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::OutsideChange::Event>& events,
+                              const VaultNames& names) {
     if (events.empty()) return;
     std::string text;
     health::Why why{.evidence = {health::anyOf("sync.outside_changes", "Changes to decide about", events.size())}};
     for (const auto& e : events) {
         why.subjects.push_back(health::vaultSubject(e.vault_id, e.let_go > 0 ? "versions_gone" : e.ends_at ? "versions_end" : "large_change",
-                                                    health::counted(e.open, "file") + " to decide about"));
+                                                    health::counted(e.open, "file") + " to decide about",
+                                                    dashboardOverviewNameOf(e.vault_id, names)));
         if (e.last_at > 0) why.subjects.back().at = static_cast<std::uint64_t>(e.last_at);
-        text += (text.empty() ? "" : " ") + vh::sync::outside::describe(e, std::to_string(e.vault_id), std::time(nullptr));
+        text += (text.empty() ? "" : " ") + vh::sync::outside::describe(e, dashboardOverviewVaultName(e.vault_id, names), std::time(nullptr));
     }
     dashboardOverviewAddIssue(card, "system.storage.outside_changes", "warning",
                               text + " Decide on the Sync page, or with vh vault sync outside.", std::move(why), "vaults");
@@ -1750,16 +1773,18 @@ void addLowDiskFinding(DashboardCardSummary& card, const std::optional<vh::trash
     else if (state->disk.low() && card.severity == "healthy") card.severity = "warning";
 }
 
-void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<vh::db::query::fs::LocalSpace::Unmet>& vaults) {
+void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<vh::db::query::fs::LocalSpace::Unmet>& vaults,
+                          const VaultNames& names) {
     if (vaults.empty()) return;
     std::string list;
     health::Why why;
     for (const auto& v : vaults) {
-        why.evidence.push_back({.rule = "storage.local_limit", .label = "Vault " + std::to_string(v.vault_id) + " on this disk",
+        const auto name = dashboardOverviewVaultName(v.vault_id, names);
+        why.evidence.push_back({.rule = "storage.local_limit", .label = "Vault " + name + " on this disk",
                                 .value = static_cast<double>(v.bytes), .unit = "bytes", .comparison = "gt",
                                 .threshold = static_cast<double>(v.limit)});
-        why.subjects.push_back(health::vaultSubject(v.vault_id, "over_local_limit"));
-        list += (list.empty() ? "" : "; ") + std::string("vault ") + std::to_string(v.vault_id) + " has " +
+        why.subjects.push_back(health::vaultSubject(v.vault_id, "over_local_limit", std::nullopt, dashboardOverviewNameOf(v.vault_id, names)));
+        list += (list.empty() ? "" : "; ") + std::string("vault ") + name + " has " +
                 units::sizeText(v.bytes) + " on this server with a limit of " +
                 units::sizeText(v.limit);
     }
@@ -1770,7 +1795,8 @@ void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<vh::db::
                                   ". vh fs free <vault> / lists what stays and why.", std::move(why), "vaults");
 }
 
-void addFilesLostFinding(DashboardCardSummary& card, const std::vector<vh::db::query::fs::LocalSpace::LostFile>& files) {
+void addFilesLostFinding(DashboardCardSummary& card, const std::vector<vh::db::query::fs::LocalSpace::LostFile>& files,
+                         const VaultNames& names) {
     if (files.empty()) return;
     std::map<uint32_t, vh::vault::local_space::Count> byVault;
     for (const auto& f : files) byVault[f.vault_id].add(f.size_bytes);
@@ -1778,9 +1804,10 @@ void addFilesLostFinding(DashboardCardSummary& card, const std::vector<vh::db::q
     health::Why why{.evidence = {health::anyOf("storage.files_lost", "Files without content anywhere", files.size())}};
     for (const auto& [vault, count] : byVault) {
         why.subjects.push_back(health::vaultSubject(vault, "files_lost", health::counted(count.files, "file") + ", " +
-                                                                             units::sizeText(count.bytes)));
+                                                                             units::sizeText(count.bytes),
+                                                    dashboardOverviewNameOf(vault, names)));
         list += (list.empty() ? "" : "; ") + health::counted(count.files, "file") + ", " +
-                units::sizeText(count.bytes) + ", of vault " + std::to_string(vault);
+                units::sizeText(count.bytes) + ", of vault " + dashboardOverviewVaultName(vault, names);
     }
     // Paths stay out of it: whoever sees the server's health need not see the vault.
     dashboardOverviewAddIssue(card, "system.storage.files_lost", "error",
@@ -1791,7 +1818,8 @@ void addFilesLostFinding(DashboardCardSummary& card, const std::vector<vh::db::q
     card.severity = "error";
 }
 
-void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vh::vault::local_space::Stuck>& vaults) {
+void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vh::vault::local_space::Stuck>& vaults,
+                          const VaultNames& names) {
     if (vaults.empty()) return;
     std::string list;
     health::Why why;
@@ -1801,9 +1829,10 @@ void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vh::vaul
             staying += count.files;
             why.subjects.push_back(health::vaultSubject(v.vault_id, std::string(vh::vault::local_space::code(reason)),
                                                         health::counted(count.files, "file") + ", " +
-                                                            units::sizeText(count.bytes)));
+                                                            units::sizeText(count.bytes),
+                                                        dashboardOverviewNameOf(v.vault_id, names)));
         }
-        list += (list.empty() ? "" : " ") + std::string("Vault ") + std::to_string(v.vault_id) + ": ";
+        list += (list.empty() ? "" : " ") + std::string("Vault ") + dashboardOverviewVaultName(v.vault_id, names) + ": ";
         bool first = true;
         for (const auto& [why, count] : v.stays) {
             list += (first ? "" : "; ") + health::counted(count.files, "file") + ", " +
@@ -1821,23 +1850,19 @@ void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vh::vaul
 
 void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& stopped,
                        const std::vector<vh::db::query::sync::BucketRule::Finding>& held,
-                       const std::vector<vh::db::query::sync::BucketRule::Finding>& neverSent, const std::vector<uint32_t>& joined) {
-    const auto listed = [](const std::vector<std::string>& parts) {
-        std::string out;
-        for (std::size_t i = 0; i < parts.size(); ++i) out += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
-        return out;
-    };
+                       const std::vector<vh::db::query::sync::BucketRule::Finding>& neverSent, const std::vector<uint32_t>& joined,
+                       const VaultNames& names) {
     std::vector<std::string> parts;
     health::Why why;
     if (!stopped.empty()) {
         why.evidence = {health::anyOf("storage.bucket_stopped", "Buckets that aren't the same", stopped.size())};
         for (const auto v : stopped) {
-            parts.push_back(std::to_string(v));
-            why.subjects.push_back(health::vaultSubject(v, "bucket_changed"));
+            parts.push_back(dashboardOverviewVaultName(v, names));
+            why.subjects.push_back(health::vaultSubject(v, "bucket_changed", std::nullopt, dashboardOverviewNameOf(v, names)));
         }
         card.severity = "error";
         dashboardOverviewAddIssue(card, "system.storage.bucket_stopped", "error",
-                                  std::string(parts.size() == 1 ? "The bucket of vault " : "The buckets of vaults ") + listed(parts) +
+                                  std::string(parts.size() == 1 ? "The bucket of vault " : "The buckets of vaults ") + dashboardOverviewList(parts) +
                                       (parts.size() == 1 ? " isn't the one it knew" : " aren't the ones they knew") +
                                       ": files that were there are gone, and Vaulthalla's own index with them. Syncing stopped, and "
                                       "nothing was removed here. Files that only the bucket had are lost. See which, then upload "
@@ -1849,12 +1874,13 @@ void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& 
         why = {};
         for (const auto& v : held) {
             files += v.files;
-            parts.push_back(std::to_string(v.files) + " in vault " + std::to_string(v.vault_id));
-            why.subjects.push_back(health::vaultSubject(v.vault_id, "held", health::counted(v.files, "file")));
+            parts.push_back(std::to_string(v.files) + " in vault " + dashboardOverviewVaultName(v.vault_id, names));
+            why.subjects.push_back(health::vaultSubject(v.vault_id, "held", health::counted(v.files, "file"),
+                                                        dashboardOverviewNameOf(v.vault_id, names)));
         }
         why.evidence = {health::anyOf("storage.files_unsent", "Files that wait", files)};
         dashboardOverviewAddIssue(card, "system.storage.files_unsent", "warning",
-                                  "Files wait and aren't sent to their bucket: " + listed(parts) +
+                                  "Files wait and aren't sent to their bucket: " + dashboardOverviewList(parts) +
                                       ". They changed on both sides, or the bucket's change couldn't be taken over. vh vault sync "
                                       "bucket <vault> says which and why.", std::move(why), "vaults");
     }
@@ -1864,37 +1890,39 @@ void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& 
         why = {};
         for (const auto& v : neverSent) {
             files += v.files;
-            parts.push_back("vault " + std::to_string(v.vault_id) + ": " + std::to_string(v.files) + " (" +
+            parts.push_back("vault " + dashboardOverviewVaultName(v.vault_id, names) + ": " + std::to_string(v.files) + " (" +
                             ::vh::units::sizeText(v.bytes) + ")");
             why.subjects.push_back(health::vaultSubject(v.vault_id, "never_sent", health::counted(v.files, "file") + ", " +
-                                                                                      ::vh::units::sizeText(v.bytes)));
+                                                                                      ::vh::units::sizeText(v.bytes),
+                                                        dashboardOverviewNameOf(v.vault_id, names)));
         }
         why.evidence = {health::anyOf("storage.never_sent", "Files sent for the first time", files, std::nullopt, 7 * 86400)};
         dashboardOverviewAddIssue(card, "system.storage.never_sent", "warning",
-                                  "Files were never sent to their bucket. They are being uploaded now. " + listed(parts) + ".",
+                                  "Files were never sent to their bucket. They are being uploaded now. " + dashboardOverviewList(parts) + ".",
                                   std::move(why), "vaults");
     }
     if (!joined.empty()) {
         parts.clear();
         why = {.evidence = {health::anyOf("storage.server_joined", "Vaults another server joined", joined.size(), std::nullopt, 7 * 86400)}};
         for (const auto v : joined) {
-            parts.push_back(std::to_string(v));
-            why.subjects.push_back(health::vaultSubject(v, "server_joined"));
+            parts.push_back(dashboardOverviewVaultName(v, names));
+            why.subjects.push_back(health::vaultSubject(v, "server_joined", std::nullopt, dashboardOverviewNameOf(v, names)));
         }
         dashboardOverviewAddIssue(card, "system.storage.server_joined", "warning",
-                                  std::string("Another server joined ") + (parts.size() == 1 ? "vault " : "vaults ") + listed(parts) +
+                                  std::string("Another server joined ") + (parts.size() == 1 ? "vault " : "vaults ") + dashboardOverviewList(parts) +
                                       ". What is changed or deleted there happens here, too; what it deletes goes to the trash. vh vault "
                                       "sync info <vault> names the servers.", std::move(why), "vaults");
     }
 }
 
-void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh::db::query::mirror::BehindLink>& links) {
+void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh::db::query::mirror::BehindLink>& links,
+                                const VaultNames& names) {
     if (links.empty()) return;
-    const auto listOf = [](const std::vector<const vh::db::query::mirror::BehindLink*>& some, const bool reasons) {
+    const auto listOf = [&names](const std::vector<const vh::db::query::mirror::BehindLink*>& some, const bool reasons) {
         std::string list;
         for (std::size_t i = 0; i < some.size(); ++i)
             list += (i == 0 ? "" : i + 1 == some.size() ? " and " : ", ") + std::string("vault ") +
-                    std::to_string(some[i]->vault_id) + " (link " + std::to_string(some[i]->link_id) +
+                    dashboardOverviewVaultName(some[i]->vault_id, names) + " (link " + std::to_string(some[i]->link_id) +
                     (reasons ? ", " + some[i]->reason.value_or("unknown") : std::string()) + ")";
         return (some.size() == 1 ? "The opaque copy of " : "The opaque copies of ") + list;
     };
@@ -1903,7 +1931,8 @@ void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh
     for (const auto& l : links) {
         (l.state == "failed" ? failed : behind).push_back(&l);
         why.subjects.push_back(health::vaultSubject(l.vault_id, l.reason ? l.reason : std::optional<std::string>(l.state),
-                                                    "opaque copy, link " + std::to_string(l.link_id)));
+                                                    "opaque copy, link " + std::to_string(l.link_id),
+                                                    dashboardOverviewNameOf(l.vault_id, names)));
         if (l.behind_since > 0) why.subjects.back().at = static_cast<std::uint64_t>(l.behind_since);
     }
     if (!failed.empty()) why.evidence.push_back(health::anyOf("mirror.opaque_failed", "Opaque copies that failed", failed.size()));
@@ -1922,18 +1951,20 @@ void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh
     else if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";
 }
 
-void addOpaqueCopyRemovedFinding(DashboardCardSummary& card, const std::vector<vh::db::query::mirror::OpaqueLink>& links) {
+void addOpaqueCopyRemovedFinding(DashboardCardSummary& card, const std::vector<vh::db::query::mirror::OpaqueLink>& links,
+                                 const VaultNames& names) {
     if (links.empty()) return;
     std::string list;
     health::Why why{.evidence = {health::anyOf("mirror.opaque_removed", "Opaque copies removed by their host", links.size())}};
     for (const auto& l : links) {
         const auto detail = "link " + std::to_string(l.id) + ", linked server " + std::to_string(l.peer_id);
-        if (l.vault_id) why.subjects.push_back(health::vaultSubject(*l.vault_id, "host_removed", detail));
+        if (l.vault_id) why.subjects.push_back(health::vaultSubject(*l.vault_id, "host_removed", detail,
+                                                                     dashboardOverviewNameOf(*l.vault_id, names)));
         else why.subjects.push_back({.kind = "vault", .reason = "host_removed", .detail = detail});
     }
     for (std::size_t i = 0; i < links.size(); ++i)
         list += (i == 0 ? "" : i + 1 == links.size() ? " and " : ", ") +
-                (links[i].vault_id ? "vault " + std::to_string(*links[i].vault_id) : std::string("a deleted vault")) +
+                (links[i].vault_id ? "vault " + dashboardOverviewVaultName(*links[i].vault_id, names) : std::string("a deleted vault")) +
                 " (link " + std::to_string(links[i].id) + ", linked server " + std::to_string(links[i].peer_id) + ")";
     const auto message = (links.size() == 1 ? "The opaque copy of " : "The opaque copies of ") + list +
                          (links.size() == 1 ? " was" : " were") +

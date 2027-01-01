@@ -274,7 +274,7 @@ CommandResult handle(const CommandCall& call) {
     if (isCommandMatch({"share", "list"}, sub)) return list(subcall);
     if (isCommandMatch({"share", "move"}, sub)) return moveLink(subcall);
     if (isCommandMatch({"share", "end"}, sub)) return endLink(subcall);
-    return invalid(call.constructFullArgs(), "Unknown share subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

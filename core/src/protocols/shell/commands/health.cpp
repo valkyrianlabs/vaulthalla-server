@@ -207,7 +207,7 @@ CommandResult handle(const CommandCall& call) {
     if (isCommandMatch({"health", "ack"}, sub)) return ack(subcall);
     if (isCommandMatch({"health", "silence"}, sub)) return silence(subcall);
     if (isCommandMatch({"health", "unsilence"}, sub)) return unsilence(subcall);
-    return invalid(call.constructFullArgs(), "Unknown health subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }

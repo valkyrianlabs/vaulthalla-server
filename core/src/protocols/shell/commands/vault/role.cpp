@@ -95,6 +95,6 @@ namespace vh::protocols::shell::commands::vault {
         if (isVaultRoleMatch({"list"}, sub)) return handle_vault_role_list(subcall);
         if (isVaultRoleMatch({"override"}, sub)) return handle_vault_role_override(subcall);
 
-        return invalid(call.constructFullArgs(), "Unknown vault role subcommand: '" + std::string(sub) + "'");
+        return unknownSubcommand(call, sub);
     }
 }

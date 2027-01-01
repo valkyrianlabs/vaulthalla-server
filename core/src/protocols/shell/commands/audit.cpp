@@ -128,7 +128,7 @@ CommandResult handle(const CommandCall& call) {
     if (isCommandMatch({"audit", "list"}, sub)) return list(subcall);
     if (isCommandMatch({"audit", "verify"}, sub)) return verify(subcall);
     if (isCommandMatch({"audit", "export"}, sub)) return exportEvents(subcall);
-    return invalid(call.constructFullArgs(), "Unknown audit subcommand: '" + std::string(sub) + "'");
+    return unknownSubcommand(call, sub);
 }
 
 }
