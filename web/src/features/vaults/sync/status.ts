@@ -27,7 +27,7 @@ export const statusReasons = (s: SyncHealthStats & { latest_event?: { status?: s
     case 'warning':
       return [
         some(s.conflict_count_open) ? `${count(s.conflict_count_open, 'conflict')} to decide about.` : null,
-        some(s.error_count_24h) ? `${count(s.error_count_24h, 'run')} failed in 24 hours, the last one succeeded.` : some(s.error_count_7d) ? `${count(s.error_count_7d, 'run')} failed in 7 days, the last one succeeded.` : null,
+        some(s.error_count_24h) ? `${count(s.error_count_24h, 'run')} failed in 24 hours, the last one succeeded.` : some(s.error_count_7d) ? `${count(s.error_count_7d, 'run')} failed in 7 days, the last one succeeded.` : some(s.failed_ops_24h) ? `${count(s.failed_ops_24h, 'operation')} failed in 24 hours, the last run succeeded.` : null,
         s.remote_index_stale ? 'What is known of the bucket is older than it may be.' : null,
         s.s3_budget_unlimited_legacy ? 'No limit is set under Request guardrails, so a run may send any number of requests.' : null,
       ].filter((r): r is string => r !== null)

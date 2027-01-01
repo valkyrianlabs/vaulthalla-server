@@ -10,8 +10,9 @@ test('a provider’s answer is what it says, not its XML, and the log’s marks 
   // Cut off before it said anything.
   assert.equal(plainError('S3 GET failed (HTTP 403): <?xml version="1.0"'), 'S3 GET failed (HTTP 403)')
   assert.equal(plainError('[FSTask] [a b] It broke'), 'It broke')
+  assert.equal(plainError("bucket_stopped: reels isn't the bucket this vault knew"), "reels isn't the bucket this vault knew")
 })
 
 test('anything else stays as it is', () => {
-  for (const said of ['The destination already has a file with this name', 'Failed to rename: /a [1].bin to /b.bin', 'x < y']) assert.equal(plainError(said), said)
+  for (const said of ['The destination already has a file with this name', 'Failed to rename: /a [1].bin to /b.bin', 'x < y', 'heartbeat timeout', 'reels: gone', 'bucket_stopped:x']) assert.equal(plainError(said), said)
 })

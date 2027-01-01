@@ -271,4 +271,12 @@ test('a round that failed as a whole is told, one that left files behind tells t
   assert.equal(lastFailure(remote({ status: 'success' })), null)
   assert.equal(lastFailure(remote(null)), null)
   assert.equal(overviewText([{ vault_id: 1, vault_name: 'a', remotes: [remote(refused)] } as unknown as VaultProgress]), 'The last round of one vault failed.')
+
+  // One that stopped is no "Nothing is being sent": what waits may wait for good.
+  const stopped = { status: 'stalled' as const, reason: "bucket_stopped: reels isn't the bucket this vault knew", failed: none }
+  assert.equal(lastFailure(remote(stopped)), "The last round stopped early: reels isn't the bucket this vault knew")
+  assert.match(lastFailure(remote({ ...stopped, reason: 'S3 request budget exceeded for PUT' }))!, /^The last round stopped early: It reached this vault’s limit of PUT requests/)
+  const of = (id: number, ...remotes: RemoteProgress[]) => ({ vault_id: id, vault_name: 'a', remotes }) as unknown as VaultProgress
+  assert.equal(overviewText([of(1, remote(stopped)), of(2, remote({ status: 'success' }))]), 'The last round of one vault stopped early.')
+  assert.equal(overviewText([of(1, remote(stopped)), of(2, remote(refused))]), 'The last round of 2 vaults failed or stopped early.')
 })

@@ -5,6 +5,7 @@ import type { WsModels } from '@/util/generated/wsContract'
 import type { Tone } from '../../../lib/tone.ts'
 import { formatBytes, formatDate, formatInt, formatRelative, formatTime } from '../../../lib/format.ts'
 import { plainError } from '../../../lib/plainError.ts'
+import { stopText } from '../sync/runs/model.ts'
 
 export type VaultProgress = WsModels['SyncVaultProgress']
 export type RemoteProgress = WsModels['SyncRemoteProgress']
@@ -50,8 +51,10 @@ export const overviewText = (vaults: VaultProgress[]): string => {
   const running = new Set(rounds.filter(r => r.pass === r.remote.running).map(r => r.vault.vault_id)).size
   if (running) return running === 1 ? 'One vault is syncing.' : `${formatInt(running)} vaults are syncing.`
   if (rounds.length) return 'Some files could not be sent. They go again in the next round.'
-  const failed = vaults.filter(v => v.remotes.some(lastFailure)).length
-  return failed ? `The last round of ${failed === 1 ? 'one vault' : `${formatInt(failed)} vaults`} failed.` : 'Nothing is being sent right now.'
+  const ends = vaults.map(v => v.remotes.filter(lastFailure).map(r => r.last!.status)).filter(e => e.length)
+  if (!ends.length) return 'Nothing is being sent right now.'
+  const how = [ends.some(e => e.includes('error')) ? 'failed' : null, ends.some(e => e.includes('stalled')) ? 'stopped early' : null].filter(Boolean).join(' or ')
+  return `The last round of ${ends.length === 1 ? 'one vault' : `${formatInt(ends.length)} vaults`} ${how}.`
 }
 
 // ---- a running round -----------------------------------------------------------------------------------------------------
@@ -201,10 +204,11 @@ export const evidence = (copy: RemoteParity, now = Date.now()): string[] => {
 export const lastFullSync = (copy: RemoteParity, now = Date.now()) =>
   copy.last_success_at === null ? 'No full sync yet' : `Last full sync ${formatRelative(copy.last_success_at, '', now)}`
 
-// Why the last round failed as a whole. One that left files behind tells them by name (vaultRounds).
+// Why the last round failed as a whole, or stopped before its end (at a limit, or as the bucket isn't the one the vault knew). One that left files behind tells them by name (vaultRounds).
 export const lastFailure = (remote: RemoteProgress | undefined): string | null => {
   const last = remote?.last
-  if (!last || showsRound(remote.running) || last.status !== 'error' || last.failed.files) return null
+  if (!last || showsRound(remote.running) || (last.status !== 'error' && last.status !== 'stalled') || last.failed.files) return null
+  if (last.status === 'stalled') return last.reason ? `The last round stopped early: ${stopText(last.reason)}` : 'The last round stopped early.'
   return last.reason ? `The last round failed: ${plainError(last.reason)}` : 'The last round failed.'
 }
 

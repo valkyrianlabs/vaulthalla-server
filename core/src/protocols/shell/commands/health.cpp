@@ -110,8 +110,10 @@ std::string format(const nlohmann::json& health) {
     const auto errors = health.at("unattended_error_count").get<std::uint64_t>();
     const auto warnings = health.at("unattended_warning_count").get<std::uint64_t>();
     if (!findings.empty())
-        out += ::vh::health::counted(errors, "error") + " and " + ::vh::health::counted(warnings, "warning") + " still " +
-               (errors + warnings == 1 ? "asks" : "ask") + " for a person.\n";
+        out += errors + warnings == 0 ? std::string("Nothing new asks for a person.\n")
+                                      : (errors == 0 ? "" : ::vh::health::counted(errors, "error")) + (errors && warnings ? " and " : "") +
+                                            (warnings == 0 ? "" : ::vh::health::counted(warnings, "warning")) + " still " +
+                                            (errors + warnings == 1 ? "asks" : "ask") + " for a person.\n";
     return out;
 }
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { movedHref } from './moved.ts'
 import { PAGES, leadsHere, onPage, pageAt, pageHeadline } from './pages.ts'
+import { uptimeText } from './model.ts'
 import { CHECKS, type CheckRow } from './overview/checks.ts'
 
 const row = (id: CheckRow['id'], over: Partial<CheckRow> = {}): CheckRow => ({ id, state: 'healthy', word: null, fact: 'fact', lead: 'lead', figure: null, ...over })
@@ -38,4 +39,8 @@ test('a link that only leads to the top of its own page is no way out', () => {
   assert.ok(!leadsHere('/health/storage#trash', '/health/storage'))
   assert.ok(!leadsHere('/health/filesystem', '/health'))
   assert.equal(movedHref('/health/storage#trash'), '/health/storage#trash')
+})
+
+test('a server that just started isn’t up for 0 ms', () => {
+  assert.deepEqual([null, 0, 59, 60, 119, 3 * 86_400].map(uptimeText), [null, 'less than a minute', 'less than a minute', '1 min', '1 min', '3 d'])
 })

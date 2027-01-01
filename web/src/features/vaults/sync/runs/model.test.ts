@@ -28,6 +28,15 @@ test('how long and how much', () => {
   assert.equal(amountText(run({ num_ops_total: 1, bytes_down: 2000, num_failed_ops: 1, num_conflicts: 2 })), '1 operation, 2 kB received, 1 failed, 2 conflicts')
 })
 
+test('a run the server left in the middle has no length and no amount', () => {
+  const cut = run({ status: 'cancelled', stall_reason: 'The server stopped during this run.', ended_at: T, duration_seconds: 0 })
+  assert.equal(lengthText(cut, T + 60), null)
+  assert.equal(amountText(cut), '')
+  assert.match(runLabel(cut, T + 60), /^Cancelled, [^.]*[AP]M, The server stopped during this run\.$/)
+  // One that was cancelled while the server went on was counted.
+  assert.equal(amountText(run({ status: 'cancelled', stall_reason: 'paused' })), 'no operations')
+})
+
 test('the error in the server’s words, the message first', () => {
   assert.equal(reasonOf(run({ error_code: 'X', error_message: 'It broke' })), 'It broke')
   assert.equal(reasonOf(run({ error_code: 'X', stall_reason: 'Over budget' })), 'Over budget')

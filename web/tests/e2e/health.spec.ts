@@ -48,6 +48,13 @@ test('a quiet server: the answer, seven checks with their facts, and nothing els
   await shoot(page, '01-quiet')
 })
 
+test('the facts of the checks can be read in a window of 1024 pixels', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await start(page, ADMIN)
+  await expect(check(page, 'database')).toContainText('99.1% of reads came from cache')
+  for (const fact of await page.getByTestId('check-fact').all()) expect((await fact.boundingBox())!.width).toBeGreaterThan(200)
+})
+
 test('an account that is no super admin has no link to the costs', async ({ page }) => {
   await start(page, VIEW)
   await expect(check(page, 'cost')).toHaveAttribute('data-state', 'idle')

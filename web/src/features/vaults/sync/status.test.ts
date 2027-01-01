@@ -9,6 +9,7 @@ test('a warning says what it is about', () => {
     'No limit is set under Request guardrails, so a run may send any number of requests.',
   ])
   assert.deepEqual(statusReasons({ overall_status: 'warning', error_count_24h: 4, error_count_7d: 9, conflict_count_open: 1 }), ['1 conflict to decide about.', '4 runs failed in 24 hours, the last one succeeded.'])
+  assert.deepEqual(statusReasons({ overall_status: 'warning', error_count_24h: 0, failed_ops_24h: 2 }), ['2 operations failed in 24 hours, the last run succeeded.'])
 })
 
 test('a stall says why, and that it is over once a run succeeded', () => {

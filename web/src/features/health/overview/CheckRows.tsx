@@ -52,8 +52,10 @@ export const TrendButton = ({ trend, className, children }: { trend: Trend; clas
   )
 }
 
+// Columns where the list itself is wide enough for them: beside an open sidebar a window of 1024 pixels leaves 720, and the facts
+// were squeezed to a few letters.
 const GRID =
-  'grid items-center gap-x-4 gap-y-1 px-2 sm:px-3 grid-cols-[2.5rem_minmax(0,1fr)_auto] lg:grid-cols-[2.5rem_6.5rem_minmax(0,1fr)_minmax(9rem,auto)_8.25rem_9.25rem_1rem]'
+  'grid items-center gap-x-4 gap-y-1 px-2 sm:px-3 grid-cols-[2.5rem_minmax(0,1fr)_auto] @4xl:grid-cols-[2.5rem_6.5rem_minmax(0,1fr)_minmax(9rem,auto)_8.25rem_9.25rem_1rem]'
 
 const Row = ({
   id,
@@ -77,7 +79,7 @@ const Row = ({
   const wrong = row && (row.state === 'warning' || row.state === 'critical')
   const body = (
     <>
-      <span className="row-span-2 grid size-10 place-items-center self-start rounded-control border border-line bg-surface-1 lg:row-span-1 lg:self-center">
+      <span className="row-span-2 grid size-10 place-items-center self-start rounded-control border border-line bg-surface-1 @4xl:row-span-1 @4xl:self-center">
         <Icon aria-hidden className="size-[18px]" />
       </span>
       {href ? (
@@ -87,25 +89,25 @@ const Row = ({
       ) : (
         <span className="font-semibold text-fg">{def.name}</span>
       )}
-      <span className="justify-self-end lg:order-4 lg:justify-self-start">
+      <span className="justify-self-end @4xl:order-4 @4xl:justify-self-start">
         {row ? <StatusChip key={row.state} state={row.state} word={row.word} className="animate-pop-in" /> : <Bone className="h-6 w-20 rounded-full" />}
       </span>
-      <span className={cn('col-span-1 text-sm lg:order-1 lg:line-clamp-2', wrong ? 'text-fg' : 'text-fg-muted')} data-testid="check-fact">
+      <span className={cn('col-span-1 text-sm @4xl:order-1 @4xl:line-clamp-2', wrong ? 'text-fg' : 'text-fg-muted')} data-testid="check-fact">
         {row ? <RollingText text={row.fact} /> : <Bone className="h-4 w-48 max-w-full" />}
       </span>
-      <span className="col-start-2 text-xs text-fg-subtle lg:order-2 lg:col-start-auto lg:text-right lg:text-sm lg:whitespace-nowrap" data-testid="check-figure">
-        {row ? row.figure && <RollingText text={row.figure} /> : <Bone className="ml-auto hidden h-4 w-24 lg:block" />}
+      <span className="col-start-2 text-xs text-fg-subtle @4xl:order-2 @4xl:col-start-auto @4xl:text-right @4xl:text-sm @4xl:whitespace-nowrap" data-testid="check-figure">
+        {row ? row.figure && <RollingText text={row.figure} /> : <Bone className="ml-auto hidden h-4 w-24 @4xl:block" />}
       </span>
-      <span className="col-start-3 row-span-2 row-start-2 flex h-[30px] items-center justify-self-end lg:order-3 lg:col-start-auto lg:row-span-1 lg:row-start-auto lg:justify-self-start">
+      <span className="col-start-3 row-span-2 row-start-2 flex h-[30px] items-center justify-self-end @4xl:order-3 @4xl:col-start-auto @4xl:row-span-1 @4xl:row-start-auto @4xl:justify-self-start">
         {trend && trends ? (
           <TrendButton trend={trend}>
-            <DaySparkline trend={trend} until={trends.until} className={cn('w-20 lg:w-[132px]', stale && 'text-fg-faint')} />
+            <DaySparkline trend={trend} until={trends.until} className={cn('w-20 @4xl:w-[132px]', stale && 'text-fg-faint')} />
           </TrendButton>
         ) : def.trend && trendsPending ? (
-          <Bone className="h-5 w-20 lg:w-[132px]" />
+          <Bone className="h-5 w-20 @4xl:w-[132px]" />
         ) : null}
       </span>
-      <ChevronRightIcon aria-hidden className={cn('order-5 hidden size-4 text-fg-subtle transition-transform group-hover:translate-x-0.5 lg:block', !href && 'lg:invisible')} />
+      <ChevronRightIcon aria-hidden className={cn('order-5 hidden size-4 text-fg-subtle transition-transform group-hover:translate-x-0.5 @4xl:block', !href && '@4xl:invisible')} />
     </>
   )
   const box = cn(GRID, 'min-h-[4.25rem] py-3', stale && 'opacity-70')
@@ -138,7 +140,7 @@ export const CheckRows = ({
       </h2>
       <span className="text-xs text-fg-subtle">Last 24 hours</span>
     </div>
-    <ul className="border-t border-line">
+    <ul className="@container border-t border-line">
       {CHECKS.map(def => (
         <Row
           key={def.id}

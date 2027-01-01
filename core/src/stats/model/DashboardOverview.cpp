@@ -1405,18 +1405,25 @@ namespace {
 // quotes paths, so only an error known to hold none is told as it is.
 std::optional<std::string> operationFailureText(const RecentOperationError& failure) {
     if (!failure.error || failure.error->empty()) return std::nullopt;
-    const auto& text = *failure.error;
+    // The engine's own words stand behind the paths ("Failed to rename /a to /b: the destination already exists"): a name that reads
+    // like a reason is none.
+    auto text = std::string_view(*failure.error);
+    if (const auto at = failure.path.empty() ? std::string_view::npos : text.rfind(failure.path + ": "); at != std::string_view::npos)
+        text.remove_prefix(at + failure.path.size() + 2);
     struct Known { const char* part; const char* words; };
     for (const auto& [part, words] : std::to_array<Known>({{"already exists", "the target exists already"}, {"File exists", "the target exists already"},
                                       {"ermission denied", "permission denied"}, {"not permitted", "permission denied"},
-                                      {"No space left", "No space left on device"}, {"quota", "the vault's quota is used up"},
+                                      {"No space left", "No space left on device"},
+                                      {"space left in the vault's quota or", "the disk or the vault's quota is full"},
+                                      {"into itself", "a folder can't go into itself"},
+                                      {"Input/output error", "the disk or its filesystem reported an error"}, {"quota", "the vault's quota is used up"},
                                       {"does not exist", "the source or the target folder is gone"},
                                       {"No such file", "the source or the target folder is gone"},
                                       {"Directory not empty", "the target folder isn't empty"}, {"ead-only", "the vault is read-only"}}))
         if (text.contains(part)) return words;
     const auto name = failure.path.substr(failure.path.rfind('/') + 1);
     if (text.contains('/') || (!name.empty() && text.contains(name))) return "its error names a file; the operation queue shows it";
-    return text;
+    return std::string(text);
 }
 
 // "1 operation or upload", "3 operations or uploads"

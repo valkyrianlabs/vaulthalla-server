@@ -165,6 +165,9 @@ TEST(HealthCatalog, EveryClassSaysWhatItMeansAndWhatToTry) {
             EXPECT_TRUE(ids.insert(remedy.id).second) << cls.code << " has two remedies " << remedy.id;
             EXPECT_EQ(remedy.kind == "shell", remedy.shell.has_value()) << cls.code;
             if (remedy.shell) texts.push_back(*remedy.shell);
+            if (remedy.label == "See its last syncs") {
+                EXPECT_EQ(remedy.shell, "vh vault sync runs <vault>") << cls.code << ": sync info has the settings";
+            }
         }
         for (const auto& text : texts) {
             std::smatch found;
@@ -181,8 +184,8 @@ TEST(HealthCatalog, EveryClassSaysWhatItMeansAndWhatToTry) {
             if (r.id == "sync") return r.shell.value_or("");
         return std::string("none");
     };
-    EXPECT_EQ(line({health::vaultSubject(9)}), "vh vault sync info 9");
-    EXPECT_EQ(line({health::vaultSubject(9), health::vaultSubject(10)}), "vh vault sync info <vault>") << "which one is theirs to say";
+    EXPECT_EQ(line({health::vaultSubject(9)}), "vh vault sync runs 9");
+    EXPECT_EQ(line({health::vaultSubject(9), health::vaultSubject(10)}), "vh vault sync runs <vault>") << "which one is theirs to say";
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -485,6 +488,13 @@ TEST_F(HealthFindingsDb, TheCommandLineReadsLikeASentence) {
     EXPECT_NE(said.find("    vault \"photos\" (6): AccessDenied\n"), std::string::npos) << said;
     EXPECT_NE(said.find("    pool fuse: 9 jobs waiting\n"), std::string::npos) << said;
     EXPECT_NE(said.find("\n1 error and 1 warning still ask for a person.\n"), std::string::npos) << said;
+
+    const auto both = active;
+    std::erase_if(active, [](const auto& f) { return f.severity == "error"; });
+    ASSERT_EQ(active.size(), 1u);
+    const auto one = test::parity::cli(*router, "health", superUser).second;
+    EXPECT_NE(one.find("\n1 warning still asks for a person.\n"), std::string::npos) << one;
+    active = both;
 
     // Began, ended and began again.
     db::Transactions::exec("test history", [](pqxx::work& txn) { txn.exec("DELETE FROM health_finding_event"); });

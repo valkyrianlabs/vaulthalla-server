@@ -50,7 +50,8 @@ vaulthalla/desktop#75; server issues #482, #483).
   Budget problems are one finding on one card (`dashboardOverviewBudgetSeverity`'s comment); a card's severity is that of its own.
 - **Ordinary answers are no filesystem errors:** `FuseStats::isExpectedError` (rmdir of a full folder, mkdir of one that is there, mv
   between vaults, a read-only vault). ENOENT other than from a lookup stays an error: the kernel has looked it up before.
-- **An operation's error quotes paths:** `operationFailureText` tells known reasons in fixed words, and any other text only when it
+- **An operation's error quotes paths:** `operationFailureText` tells known reasons in fixed words, read behind the last path
+  (`storage::transferRefusal` ends the engine's text with one), and any other text only when it
   names no file. Stalled ones are listed row by row (`OperationStats::stalledNow`).
 - **Measured over a window, never a lifetime counter:** `system.fuse.error_rate_*` from `FuseStatsSnapshot::alertableErrorRate60m`
   (minute slots in `FuseStats`, unset under 100 operations); the database's from `DbCounterHistory` (in memory, one sample a

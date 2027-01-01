@@ -3,7 +3,7 @@
 // The rule and its threshold are the server's; nothing here knows one. Pure: see evidence.test.ts.
 // The fields are read loosely, so this console also works with a contract generated before they existed.
 import { formatBytes, formatDuration, formatInt, formatPercent } from '../../../lib/format.ts'
-import { plainError } from '../../../lib/plainError.ts'
+import { stopText } from '../../vaults/sync/runs/model.ts'
 
 type Obj = Record<string, unknown>
 const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {})
@@ -72,7 +72,7 @@ export const whyOf = (finding: object, entry?: object): Why => {
       }))
       .filter(e => e.label),
     subjects: list(raw.subjects)
-      .map(s => ({ kind: str(s.kind) ?? '', id: str(s.id) ?? '', name: str(s.name), reason: str(s.reason), detail: plainError(str(s.detail) ?? '') || null, at: num(s.at), recordId: str(s.record_id) }))
+      .map(s => ({ kind: str(s.kind) ?? '', id: str(s.id) ?? '', name: str(s.name), reason: str(s.reason), detail: stopText(str(s.detail) ?? '') || null, at: num(s.at), recordId: str(s.record_id) }))
       // "The disk", with nothing more to say about it, is what the finding said already.
       .filter(s => (s.id || s.name) && (s.kind !== 'disk' || s.name || s.detail)),
     openedAt: num(raw.opened_at),

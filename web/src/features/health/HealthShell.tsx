@@ -8,7 +8,6 @@ import { ErrorState } from '@/components/ui/State'
 import { Button } from '@/components/ui/Button'
 import { ChartLineIcon, DatabaseIcon, FolderTreeIcon, GaugeHighIcon, HardDriveIcon, MicrochipIcon } from '@/components/ui/icons'
 import { useHello } from '@/lib/hello'
-import { formatDuration } from '@/lib/format'
 import { STATS_VIEW, useCan } from '@/lib/permissions'
 import { WsError } from '@/lib/ws/errors'
 import { useHealthPush } from '@/features/health/findings/push'
@@ -17,6 +16,7 @@ import { useHashAnchor } from '@/features/health/hooks'
 import { Header } from '@/features/health/overview/Header'
 import type { Origin } from '@/features/health/overview/Inspector'
 import { keyOf } from '@/features/health/overview/resolved'
+import { uptimeText } from '@/features/health/model'
 import { pageAt } from '@/features/health/pages'
 import { HealthProvider, useHealthState } from '@/features/health/state'
 import { DEFAULT_RANGE, exploredIn, explorerHref } from '@/features/health/trends/address'
@@ -97,7 +97,7 @@ const Frame = ({ children }: { children: React.ReactNode }) => {
             name={page?.name ?? null}
             headline={state.words}
             version={hello.data?.server.version ?? null}
-            uptime={state.uptime === null ? null : formatDuration(Math.floor(state.uptime / 60) * 60)}
+            uptime={uptimeText(state.uptime)}
             live={state.live}
             note={state.note}
             dimmed={state.unreachable}

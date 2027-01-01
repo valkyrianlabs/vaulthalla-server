@@ -329,12 +329,29 @@ namespace vh::storage {
             throw std::runtime_error("Failed to create directory: " + relPath.string());
     }
 
+    namespace {
+        // Why a copy, a move or a rename was refused, for whoever asked and for the record of the operation. `done`: "copied", "moved".
+        std::string transferRefusal(const int error, const std::string& done) {
+            switch (error) {
+            case ENOENT: return "the source or the destination folder does not exist";
+            case EEXIST: return "the destination already exists";
+            case EXDEV: return "files cannot be " + done + " between vaults";
+            case EINVAL: return "a folder cannot be " + done + " into itself" +
+                                (done == "copied" ? ", and a symlink in it may not point outside the vault" : "");
+            case ENOSPC: return "not enough space left in the vault's quota or on this server's disk";
+            case ENODATA: return "a file's content is not stored locally and could not be fetched (an "
+                                 "archived object needs a restore first)";
+            default: return std::strerror(error);
+            }
+        }
+    }
+
     void Engine::move(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user,
                       const std::function<void()> &authorize) {
         if (const auto err = Filesystem::rename(vaultPathToFusePath(from),
                            vaultPathToFusePath(to), user,
                            shared_from_this(), vh::fs::RenameMode::NoReplace, authorize); err)
-            throw std::runtime_error("Failed to move directory: " + from.string() + " to " + to.string());
+            throw std::runtime_error("Failed to move " + from.string() + " to " + to.string() + ": " + transferRefusal(-err, "moved"));
     }
 
     void Engine::rename(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user,
@@ -342,7 +359,7 @@ namespace vh::storage {
         if (const auto err = Filesystem::rename(vaultPathToFusePath(from),
                            vaultPathToFusePath(to), user,
                            shared_from_this(), vh::fs::RenameMode::NoReplace, authorize); err)
-            throw std::runtime_error("Failed to rename: " + from.string() + " to " + to.string());
+            throw std::runtime_error("Failed to rename " + from.string() + " to " + to.string() + ": " + transferRefusal(-err, "moved"));
     }
 
     void Engine::copy(const fs::path &from, const fs::path &to, const unsigned int userId,
@@ -358,19 +375,7 @@ namespace vh::storage {
         }, checkOnly);
         if (!err) return;
 
-        const auto reason = [&]() -> std::string {
-            switch (-err) {
-            case ENOENT: return "the source or the destination folder does not exist";
-            case EEXIST: return "the destination already exists";
-            case EXDEV: return "copying between vaults is not supported";
-            case EINVAL: return "a folder cannot be copied into itself, and a symlink in it may not point outside the vault";
-            case ENOSPC: return "not enough space left in the vault's quota or on this server's disk";
-            case ENODATA: return "a file's content is not stored locally and could not be fetched (an "
-                                 "archived object needs a restore first)";
-            default: return std::strerror(-err);
-            }
-        }();
-        throw CopyFailed(-err, "Failed to copy " + from.string() + " to " + to.string() + ": " + reason);
+        throw CopyFailed(-err, "Failed to copy " + from.string() + " to " + to.string() + ": " + transferRefusal(-err, "copied"));
     }
 
     void Engine::remove(const fs::path &rel_path, const unsigned int userId,

@@ -38,6 +38,10 @@ export const triggerText = (run: SyncRun) =>
 
 const plural = (n: number, one: string) => `${formatInt(n)} ${n === 1 ? one : `${one}s`}`
 
+// The server went away in the middle of it (sync::Event::kServerStopped). It was closed at the next start, at its last sign of life:
+// what it did, and for how long, nobody counted.
+export const cutShort = (run: SyncRun) => run.status === 'cancelled' && run.stall_reason === 'The server stopped during this run.'
+
 // "42 s", "running for 5 min", "no sign of life since 13:05"
 export const lengthText = (run: SyncRun, now: number): string | null => {
   switch (runState(run, now)) {
@@ -46,12 +50,13 @@ export const lengthText = (run: SyncRun, now: number): string | null => {
     case 'running':
       return `for ${formatDuration(Math.max(0, Math.round(now - run.started_at)))} so far`
     default:
+      if (cutShort(run)) return null
       return run.duration_seconds === null ? null : run.duration_seconds < 1 ? 'less than a second' : formatDuration(run.duration_seconds)
   }
 }
 
 // The server counts what a run did when it ends by itself. Before that, and when a limit stopped it, its zeros aren't "nothing".
-export const uncounted = (run: SyncRun) => (run.status === 'stalled' || run.ended_at === null) && !run.num_ops_total && !run.bytes_up && !run.bytes_down
+export const uncounted = (run: SyncRun) => (run.status === 'stalled' || run.ended_at === null || cutShort(run)) && !run.num_ops_total && !run.bytes_up && !run.bytes_down
 
 // "12 operations, 1.2 GB sent, 3 failed"
 export const amountText = (run: SyncRun): string =>
