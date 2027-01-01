@@ -115,7 +115,7 @@ export const CredentialsPage = () => {
       hideBelow: 'sm',
       sortValue: row => row.created_at,
       cell: row => (
-        <span className="tabular text-fg-subtle" title={formatDate(row.created_at)}>
+        <span className="whitespace-nowrap tabular text-fg-subtle" title={formatDate(row.created_at)}>
           {formatRelative(row.created_at)}
         </span>
       ),

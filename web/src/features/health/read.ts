@@ -19,3 +19,8 @@ export const ms = (v: unknown) => {
   return n === null ? null : `${n < 10 ? n.toFixed(1) : Math.round(n)} ms`
 }
 export const pair = (a: unknown, b: unknown, sep = ' / ') => (num(a) !== null && num(b) !== null ? `${formatInt(a)}${sep}${formatInt(b)}` : null)
+
+// "3 people, 1 device": what is known, in order. null when nothing is.
+export const parts = (...all: (string | null | undefined | false)[]) => all.filter(Boolean).join(', ') || null
+// "1 pool", "6 pools"; null where the number isn't known.
+export const amount = (n: number | null, one: string, many = `${one}s`) => (n === null ? null : `${formatInt(n)} ${n === 1 ? one : many}`)

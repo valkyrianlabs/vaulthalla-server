@@ -14,6 +14,7 @@ import { SwitchRow } from '@/components/ui/Choice'
 import { confirm } from '@/components/ui/Confirm'
 import { InlineError } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
+import { SaveButton } from '@/components/ui/SaveButton'
 import { TrashIcon } from '@/components/ui/icons'
 import { useCurrentVault } from '@/features/vaults/VaultShell'
 import { useCredentials, useUserNames, VAULT_EDIT, VAULT_REMOVE } from '@/features/vaults/hooks'
@@ -185,9 +186,9 @@ const GeneralForm = ({ vault }: { vault: VaultDetail }) => {
               <Button variant="ghost" disabled={!formState.isDirty || formState.isSubmitting} onClick={() => reset(defaults)}>
                 Discard
               </Button>
-              <Button type="submit" variant="primary" disabled={!formState.isDirty} loading={formState.isSubmitting}>
+              <SaveButton type="submit" variant="primary" dirty={formState.isDirty} loading={formState.isSubmitting}>
                 Save changes
-              </Button>
+              </SaveButton>
             </div>
           ) : null}
         </Panel>
@@ -302,9 +303,9 @@ const BucketForm = ({ vault }: { vault: VaultDetail }) => {
             <Button variant="ghost" disabled={!formState.isDirty || formState.isSubmitting} onClick={() => reset(defaults)}>
               Discard
             </Button>
-            <Button type="submit" disabled={!formState.isDirty} loading={formState.isSubmitting}>
+            <SaveButton type="submit" dirty={formState.isDirty} loading={formState.isSubmitting}>
               Save bucket settings
-            </Button>
+            </SaveButton>
           </div>
         ) : null}
       </Panel>

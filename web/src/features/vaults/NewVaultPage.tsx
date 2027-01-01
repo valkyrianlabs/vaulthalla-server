@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { FormProvider, useForm, useWatch } from 'react-hook-form'
+import { BackLink } from '@/components/ui/BackLink'
 import { PageHeader, Panel } from '@/components/ui/Panel'
 import { Button } from '@/components/ui/Button'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
@@ -238,7 +239,8 @@ const NewVaultForm = () => {
 
   return (
     <FormProvider {...form}>
-      <PageHeader eyebrow={<Link href="/vaults" className="hover:text-accent-text">Vaults</Link>} title="New vault" description="Pick where the files live, then name it. Everything except the storage type can be changed later." />
+      <BackLink href="/vaults">Vaults</BackLink>
+      <PageHeader title="New vault" description="Pick where the files live, then name it. Everything except the storage type can be changed later." />
       <form onSubmit={handleSubmit(onSubmit)} className="max-w-3xl space-y-4" noValidate>
         <Panel title="Storage">
           <div role="radiogroup" aria-label="Vault type" className="grid gap-3 sm:grid-cols-2">
@@ -369,7 +371,6 @@ const NewVaultForm = () => {
           </div>
           <details className="group mt-5 rounded-card border border-line">
             <summary className="cursor-pointer list-none px-4 py-2.5 text-sm text-fg-muted select-none hover:text-fg">
-              <span className="mr-1.5 inline-block transition-transform group-open:rotate-90">›</span>
               Names on disk and over S3
             </summary>
             <div className="grid gap-4 border-t border-line px-4 py-4 sm:grid-cols-2">

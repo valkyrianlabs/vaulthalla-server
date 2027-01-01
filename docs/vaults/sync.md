@@ -248,7 +248,7 @@ vh sync resolve --vault photos --all --keep-remote --yes
 
 `vh resolve` is a shortcut for `vh sync resolve`. In a terminal with no arguments it opens an interactive session. It lists open conflicts by vault, shows both sides' metadata, can show a text diff for small text files (which fetches the remote copy, one GET), and resolves one conflict or every conflict in a vault.
 
-In the web console, the **Sync Conflicts** button in the top bar and the **System > Sync Conflicts** page appear while there are conflicts you can resolve. See [Web console](/web-console#sync-conflicts).
+In the web console, the **Sync conflicts** button in the top bar and the **System > Sync conflicts** page appear while there are conflicts you can resolve. See [Web console](/web-console#sync-conflicts).
 
 Resolving a conflict needs the vault permission `vault.sync.action.resolve_conflicts` and Overwrite on the file. Built-in vault roles that can trigger a sync (contributor, editor, manager, power user) include it, and upgrades grant it to every role that already had sync trigger. Admins get it through their vault globals. The vault owner gets it through their own role's self scope.
 

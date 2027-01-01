@@ -18,6 +18,7 @@ import { Panel } from '@/components/ui/Panel'
 import { InlineError, QueryState } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
 import { PeopleGroupIcon, VaultIcon, XmarkIcon } from '@/components/ui/icons'
+import { SaveButton } from '@/components/ui/SaveButton'
 import { IconButton } from '@/components/ui/IconButton'
 import { formatDate } from '@/lib/format'
 import type { UserRecord } from '@/features/access/types'
@@ -97,9 +98,9 @@ export const ProfilePanel = ({
                 Discard
               </Button>
             ) : null}
-            <Button type="submit" variant="secondary" disabled={!form.formState.isDirty} loading={update.isPending}>
+            <SaveButton type="submit" variant="secondary" dirty={form.formState.isDirty} loading={update.isPending}>
               Save profile
-            </Button>
+            </SaveButton>
           </div>
         )}
       </form>

@@ -11,6 +11,8 @@ import { cn } from '@/util/cn'
 import { Button } from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Field'
 import { QueryState } from '@/components/ui/State'
+import { StatusLine } from '@/components/ui/Notice'
+import { StatusIcon } from '@/components/ui/StatusIcon'
 import { CheckIcon } from '@/components/ui/icons'
 import { confirmed } from '@/features/trash/confirmed'
 import { KeysHelp } from '@/features/setup/KeysHelp'
@@ -141,7 +143,7 @@ const QuestionCard = ({ guide, question, onSaved, onGo, onLeave }: {
         <p className="max-w-2xl text-sm text-fg-muted">
           <span className="font-semibold text-fg">Keep in mind:</span> {question.keep_in_mind}
         </p>
-        {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+        {error ? <StatusLine tone="danger" role="alert" className="text-sm">{error}</StatusLine> : null}
       </div>
       <div className="mt-5 flex flex-wrap items-center justify-between gap-4 border-t border-line pt-4">
         <div className="min-w-0 flex-1 basis-60 text-xs text-fg-subtle">
@@ -210,7 +212,10 @@ const Summary = ({ guide, onGo, onLeave }: { guide: Guide; onGo: (to: string) =>
       <Button variant="primary" size="lg" onClick={() => onLeave('/files')}>Open my files</Button>
     </div>
     <section className="rounded-card border border-warn-line bg-warn-soft p-5" aria-labelledby="setup-open">
-      <h2 id="setup-open" className="text-[15px] font-semibold text-fg">Still open</h2>
+      <h2 id="setup-open" className="flex items-center gap-2 text-[15px] font-semibold text-fg">
+        <StatusIcon tone="warn" className="size-4" />
+        Still open
+      </h2>
       {guide.open.map(item => {
         const action = OPEN_ACTION[item.id]
         return (
@@ -313,7 +318,7 @@ const Walk = ({ guide, onSaved }: { guide: Guide; onSaved: (guide: Guide) => voi
           <p className="mt-2 text-[13px] text-fg-subtle">For everything you haven’t answered yet.</p>
         </div>
       )}
-      {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
+      {error ? <StatusLine tone="danger" role="alert" className="text-sm">{error}</StatusLine> : null}
       <Button variant="ghost" className="w-full" onClick={() => run(() => leave('/files'))}>{done || reopened ? 'Close' : 'Finish later'}</Button>
     </>
   )
@@ -322,7 +327,7 @@ const Walk = ({ guide, onSaved }: { guide: Guide; onSaved: (guide: Guide) => voi
       <aside className="glass flex shrink-0 flex-col gap-5 border-y-0 border-l-0 p-5 md:sticky md:top-0 md:h-dvh md:w-[272px] md:overflow-y-auto">
         <div className="flex items-center gap-2.5">
           <NextImage src={Logo} alt="" width={30} height={30} priority className="size-[30px]" />
-          <span className="text-[15px] font-semibold tracking-tight text-fg">Vaulthalla</span>
+          <span className="wordmark text-base text-fg">Vaulthalla</span>
           <span className="ml-auto text-[13px] text-fg-subtle tabular md:hidden">{guide.answered} of {guide.total} answered</span>
         </div>
         <div className="hidden md:block">

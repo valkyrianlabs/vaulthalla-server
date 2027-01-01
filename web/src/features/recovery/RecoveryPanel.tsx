@@ -9,10 +9,11 @@ import { Switch } from '@/components/ui/Choice'
 import { confirm } from '@/components/ui/Confirm'
 import { Field, Input, Label, Select } from '@/components/ui/Field'
 import { SizeInput } from '@/components/ui/SizeInput'
-import { InlineError } from '@/components/ui/State'
+import { InlineError, Loading } from '@/components/ui/State'
 import { Meter } from '@/components/ui/Stat'
-import { Spinner } from '@/components/ui/Spinner'
+import { StatusIcon } from '@/components/ui/StatusIcon'
 import { notify } from '@/components/ui/Toast'
+import { StatusLine } from '@/components/ui/Notice'
 import { ArrowsRotateIcon, TriangleExclamationIcon } from '@/components/ui/icons'
 import { api } from '@/lib/session'
 import { queryClient, useWs, wsKey } from '@/lib/query'
@@ -84,9 +85,7 @@ const RecoveryPanel = ({ vault }: { vault: VaultDetail }) => {
         : null
       }>
       {status.isPending ?
-        <div className="flex justify-center py-6">
-          <Spinner className="size-5" label="Loading" />
-        </div>
+        <Loading rows={3} />
       : status.error || !status.data ?
         <p className="text-fg-subtle text-sm" data-testid="recovery-unavailable">
           {isWsError(status.error, 'denied') ?
@@ -230,7 +229,10 @@ const ModeSection = ({ vault, status }: { vault: VaultDetail; status: RecoverySt
         </span>
         <span className="text-fg-subtle block text-xs">{hint}</span>
         {disabledReason ?
-          <span className="text-warn mt-0.5 block text-xs">{disabledReason}</span>
+          <span className="text-warn mt-0.5 flex items-start gap-1.5 text-xs">
+            <StatusIcon tone="warn" className="mt-px" />
+            {disabledReason}
+          </span>
         : null}
       </span>
     </label>
@@ -358,9 +360,9 @@ const MultipartCleanup = ({ status }: { status: RecoveryStatus }) => {
         />
       </Field>
       {applied === false ?
-        <p className="text-warn text-xs" role="note">
+        <StatusLine className="text-xs" role="note">
           Not on the bucket yet{reason ? `: ${reason}` : '.'}
-        </p>
+        </StatusLine>
       : applied ?
         <p className="text-fg-subtle text-xs">On the bucket.</p>
       : null}
@@ -521,6 +523,12 @@ const SnapshotSection = ({ vault, status }: { vault: VaultDetail; status: Recove
         {formatInt(status.snapshots.count)} snapshot{status.snapshots.count === 1 ? '' : 's'} ·{' '}
         {formatBytes(status.snapshots.stored_bytes)} stored
         {limit ? ` of ${formatBytes(limit)}` : ' (no snapshot quota)'}
+        {limit && status.snapshots.stored_bytes / limit > 0.9 ?
+          <span className="text-warn ml-2 inline-flex items-center gap-1">
+            <StatusIcon tone="warn" />
+            Almost full
+          </span>
+        : null}
       </p>
       {limit ?
         <Meter
@@ -691,6 +699,7 @@ const BacklogSection = ({ status }: { status: RecoveryStatus }) => {
           [
             'Failing',
             <span key="f" className={b.failing ? 'text-danger' : undefined}>
+              {b.failing ? <StatusIcon tone="danger" className="mr-1 inline align-[-2px]" /> : null}
               {formatInt(b.failing)}
             </span>,
           ],

@@ -177,7 +177,7 @@ export const RecipientFrame = ({ children, className }: { children: React.ReactN
     <main className="my-auto w-full max-w-xl">{children}</main>
     <footer className="mt-8 flex items-center gap-2 text-xs text-fg-faint">
       <NextImage src={Logo} alt="" width={18} height={18} className="size-4.5" />
-      Sent with Vaulthalla
+      <span>Sent with <span className="wordmark">Vaulthalla</span></span>
     </footer>
   </div>
 )

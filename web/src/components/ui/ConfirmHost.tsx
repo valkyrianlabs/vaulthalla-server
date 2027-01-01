@@ -7,24 +7,28 @@ import { Input } from '@/components/ui/Field'
 import { useConfirmStore } from '@/components/ui/Confirm'
 
 export const ConfirmHost = () => {
-  const request = useConfirmStore(state => state.request)
+  const asked = useConfirmStore(state => state.request)
+  // The question stays readable while its dialog closes.
+  const [request, setRequest] = useState(asked)
+  if (asked && asked !== request) setRequest(asked)
   const [typed, setTyped] = useState('')
 
   const close = (ok: boolean) => {
-    request?.resolve(ok)
+    asked?.resolve(ok)
     useConfirmStore.setState({ request: null })
     setTyped('')
   }
 
   const blocked = Boolean(request?.typeToConfirm) && typed !== request?.typeToConfirm
+  const plain = !request?.description || typeof request.description === 'string'
 
   return (
-    <Dialog open={Boolean(request)} onOpenChange={open => !open && close(false)}>
+    <Dialog open={Boolean(asked)} onOpenChange={open => !open && close(false)}>
       {request ? (
         <DialogContent
           size="sm"
           title={request.title}
-          description={typeof request.description === 'string' ? request.description : undefined}
+          description={plain ? (request.description as string) : undefined}
           footer={
             <>
               <Button variant="ghost" onClick={() => close(false)}>
@@ -39,23 +43,27 @@ export const ConfirmHost = () => {
               </Button>
             </>
           }>
-          {typeof request.description === 'string' ? null : <div className="text-sm text-fg-muted">{request.description}</div>}
-          {request.typeToConfirm ? (
-            <div className="mt-1 space-y-2 text-sm text-fg-muted">
-              <p>
-                Type <span className="font-mono text-fg">{request.typeToConfirm}</span> to confirm.
-              </p>
-              <Input
-                autoFocus
-                value={typed}
-                onChange={event => setTyped(event.target.value)}
-                aria-label={`Type ${request.typeToConfirm} to confirm`}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && !blocked) close(true)
-                }}
-              />
-            </div>
-          ) : null}
+          {plain && !request.typeToConfirm ? null : (
+            <>
+              {plain ? null : <div className="text-sm text-fg-muted">{request.description}</div>}
+              {request.typeToConfirm ? (
+                <div className="mt-1 space-y-2 text-sm text-fg-muted">
+                  <p>
+                    Type <span className="font-mono text-fg">{request.typeToConfirm}</span> to confirm.
+                  </p>
+                  <Input
+                    autoFocus
+                    value={typed}
+                    onChange={event => setTyped(event.target.value)}
+                    aria-label={`Type ${request.typeToConfirm} to confirm`}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' && !blocked) close(true)
+                    }}
+                  />
+                </div>
+              ) : null}
+            </>
+          )}
         </DialogContent>
       ) : null}
     </Dialog>

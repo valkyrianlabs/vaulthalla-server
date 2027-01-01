@@ -9,8 +9,7 @@ import { cn } from '@/util/cn'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Button } from '@/components/ui/Button'
 import { Label } from '@/components/ui/Field'
-import { Spinner } from '@/components/ui/Spinner'
-import { InlineError } from '@/components/ui/State'
+import { InlineError, Loading } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
 import { EyeIcon, EyeSlashIcon, KeyIcon, LockIcon, TriangleExclamationIcon } from '@/components/ui/icons'
 import { base64UrlDecode } from '@/features/lockbox/link'
@@ -141,9 +140,7 @@ export const OpenLockboxDialog = ({
         onInteractOutside={event => event.preventDefault()}
         onEscapeKeyDown={event => busy && event.preventDefault()}>
         {phase.kind === 'loading' ?
-          <div className="flex justify-center py-10">
-            <Spinner className="size-6" label="Loading" />
-          </div>
+          <Loading rows={3} />
         : phase.kind === 'failed' ?
           <div className="space-y-4">
             <InlineError error={phase.error} />

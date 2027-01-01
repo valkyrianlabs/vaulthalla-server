@@ -48,7 +48,7 @@ pick one. See [Where Links Open](/sharing#where-links-open).
 
 ### Allow it on the server with the files
 
-Under **Linked servers**, choose **Proxy Mirror** in the row of the public server, and switch on **… may hand out this server's
+Under **Linked servers**, open the row of the public server, choose **Proxy Mirror**, and switch on **… may hand out this server's
 links**. Or:
 
 ```bash

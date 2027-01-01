@@ -17,11 +17,13 @@ PURGE="${1:-}"
 PROVISION="$VH_LIBEXEC_DIR/vaulthalla-provision"
 
 mounted_under() {  # mounted_under DIR: anything mounted on or below DIR (from the mount table, never a stat)
-  /sbin/mount | while IFS= read -r line; do
+  local line found=1
+  while IFS= read -r line; do
     line=${line#* on }
     line=${line% (*}
-    case "$line" in "$1"|"$1"/*) echo "$line" ;; esac
-  done | grep -q .
+    case "$line" in "$1"|"$1"/*) found=0 ;; esac
+  done < <(/sbin/mount)
+  return "$found"
 }
 
 remove_tree() {  # remove_tree DIR: only the instance's own directories, never through a symlink or a mount

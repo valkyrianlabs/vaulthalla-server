@@ -7,6 +7,7 @@ import { useWs } from '@/lib/query'
 import { STATS_VIEW, useCan } from '@/lib/permissions'
 import { toneClasses } from '@/lib/tone'
 import { isWsError } from '@/lib/ws/errors'
+import { StatusIcon } from '@/components/ui/StatusIcon'
 import { badgeFor } from '@/features/health/findings/model'
 import { useHealthPush } from '@/features/health/findings/push'
 
@@ -15,7 +16,7 @@ const POLL_MS = 30_000
 // Daemons without stats.dashboard.severity answer "Unknown command"; the indicator then stays out of the way.
 const unsupported = (error: unknown) => isWsError(error) && /unknown command/i.test(error.message)
 
-// Top-bar health dot for accounts with admin.stats.view. Reads the cheap severity rollup only (never the full
+// Top-bar health badge for accounts with admin.stats.view. Reads the cheap severity rollup only (never the full
 // overview) and links to /health. It counts what nobody has acknowledged or silenced (the unattended counts,
 // design/health/findings.md §3); the health pages keep the true severity. It follows health.changed while the server
 // pushes it and polls only otherwise. Renders nothing without the permission, on daemons without the command, and
@@ -47,10 +48,7 @@ export const HealthIndicator = ({ className }: { className?: string }) => {
         'inline-flex h-8 items-center gap-2 rounded-full border border-line bg-surface-1 px-2.5 text-xs text-fg-muted transition-colors hover:border-line-strong hover:text-fg',
         className,
       )}>
-      <span className="relative flex size-2 shrink-0" aria-hidden>
-        {badge.alert ? <span className={cn('absolute inline-flex size-full animate-ping rounded-full opacity-60', tone.dot)} /> : null}
-        <span className={cn('relative inline-flex size-2 rounded-full', tone.dot)} />
-      </span>
+      <StatusIcon tone={badge.tone} />
       <span className={cn('hidden whitespace-nowrap sm:inline', (badge.tone === 'danger' || badge.tone === 'warn') && tone.text)}>{badge.label}</span>
     </Link>
   )

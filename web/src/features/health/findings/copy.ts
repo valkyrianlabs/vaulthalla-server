@@ -4,13 +4,13 @@
 
 export const FINDINGS_COPY = {
   attentionTitle: 'Needs attention',
-  attentionAllSilenced: 'Nothing new needs attention. The findings below are silenced and still count in the health status.',
-  silencedTitle: 'Silenced',
+  showMore: (n: number) => `Show ${n} more`,
+  showFewer: 'Show fewer',
+  resolvedAt: (when: string) => `Resolved at ${when}`,
   silencedDescription:
-    'You are not told about these: they are left out of the top bar badge and notifications. They still count in the health status above.',
+    'You are not told about these: they are left out of the top bar badge and notifications. They still count in the health status.',
   notActiveNow: 'Not active now',
   activeNow: 'Active now',
-  loadFailed: 'The findings could not be loaded',
 
   // A finding's state.
   active: 'Not acknowledged',
@@ -20,6 +20,17 @@ export const FINDINGS_COPY = {
   silencedAt: (when: string) => `Silenced ${when}`,
   someone: 'someone',
   note: (text: string) => `Note: ${text}`,
+
+  // The inspector.
+  inspectorTitle: 'Finding details',
+  close: 'Close',
+  about: 'What it is about',
+  causes: 'Common causes',
+  whatYouCanDo: 'What you can do',
+  onTheServer: 'In a terminal on the server',
+  openedOften: (n: number) => `opened ${n} times in 7 days`,
+  goneBody: 'The server doesn’t report this any more.',
+  lastDay: 'Last 24 hours',
 
   // Controls.
   acknowledge: 'Acknowledge',

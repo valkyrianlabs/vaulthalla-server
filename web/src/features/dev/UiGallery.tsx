@@ -5,10 +5,16 @@ import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { Checkbox, Switch, SwitchRow } from '@/components/ui/Choice'
-import { Badge, Dot, Kbd, SeverityBadge } from '@/components/ui/Badge'
+import { Badge, Kbd, SeverityBadge } from '@/components/ui/Badge'
 import { DefinitionList, PageHeader, Panel } from '@/components/ui/Panel'
 import { EmptyState, ErrorState, InlineError, Skeleton } from '@/components/ui/State'
-import { Meter, SegmentBar, Sparkline, StatGrid, StatTile } from '@/components/ui/Stat'
+import { Meter, SegmentBar, StatGrid, StatTile } from '@/components/ui/Stat'
+import { Sparkline } from '@/components/ui/Sparkline'
+import { Notice, StatusLine } from '@/components/ui/Notice'
+import { SaveButton } from '@/components/ui/SaveButton'
+import { Changing } from '@/components/ui/Changing'
+import { StatusChip } from '@/components/ui/StatusChip'
+import { HEALTH_STATES } from '@/components/ui/healthState'
 import { DataTable } from '@/components/ui/DataTable'
 import { DropdownMenu } from '@/components/ui/Menu'
 import { Tooltip } from '@/components/ui/Tooltip'
@@ -26,6 +32,37 @@ const rows = [
   { id: 2, name: 'R2 Test Vault', type: 's3', used: null },
   { id: 3, name: 'Archive', type: 's3', used: 0.91 },
 ]
+
+const trend = (known: (i: number) => boolean, band?: number) =>
+  Array.from({ length: 24 }, (_, i) => {
+    const value = known(i) ? 6 + 3 * Math.sin(i / 3) + (i % 4) * 0.5 : null
+    return { at: i * 3600, value, ...(band && value !== null ? { min: value - band, max: value + band } : {}) }
+  })
+
+// A form in small: change the figure, save it, see both confirmed.
+const SaveTrial = () => {
+  const [now, setNow] = useState(3)
+  const [stored, setStored] = useState(3)
+  const [saving, setSaving] = useState(false)
+  const save = () => {
+    setSaving(true)
+    setTimeout(() => {
+      setStored(now)
+      setSaving(false)
+    }, 400)
+  }
+  return (
+    <div className="flex items-center gap-3 text-sm">
+      <Button onClick={() => setNow(now + 1)}>Add one</Button>
+      <span className="tabular">
+        <Changing>{now}</Changing>
+      </span>
+      <SaveButton variant="primary" dirty={now !== stored} loading={saving} onClick={save}>
+        Save changes
+      </SaveButton>
+    </div>
+  )
+}
 
 export function UiGallery() {
   const [on, setOn] = useState(true)
@@ -78,6 +115,9 @@ export function UiGallery() {
             </div>
             <SwitchRow id="g-sw" label="Encrypt upstream" hint="Objects are encrypted before they leave this host" checked={on} onCheckedChange={setOn} />
             <InlineError error={new Error('The server refused the request')} />
+            <Notice>This bucket is protected: nothing is written to it</Notice>
+            <StatusLine className="text-sm">The vault’s sync is off</StatusLine>
+            <SaveTrial />
           </div>
         </Panel>
 
@@ -90,7 +130,7 @@ export function UiGallery() {
             <SeverityBadge severity={null} />
             <Badge tone="accent" dot pulse>live</Badge>
             <Badge>neutral</Badge>
-            <span className="inline-flex items-center gap-2 text-sm text-fg-muted"><Dot tone="ok" /> ok <Dot tone="warn" /> warn <Dot tone="danger" /> danger</span>
+            {HEALTH_STATES.map(state => <StatusChip key={state} state={state} />)}
             <Kbd>⌘</Kbd><Kbd>K</Kbd>
           </div>
           <StatGrid className="mt-4">
@@ -104,7 +144,11 @@ export function UiGallery() {
             <Meter ratio={0.91} tone="warn" label="usage" />
             <Meter ratio={null} label="unknown" />
             <SegmentBar data={[{ label: 'Data', value: 70 }, { label: 'Cache', value: 20, tone: 'info' }, { label: 'Free', value: 40, tone: 'neutral' }]} />
-            <Sparkline values={[3, 5, 4, 8, 6, 9, 7, 12, 10, 14]} />
+            <div className="flex flex-wrap items-center gap-4">
+              <Sparkline label="Steady" points={trend(() => true)} width={160} />
+              <Sparkline label="With a gap and a band" points={trend(i => i < 9 || i > 13, 1.6)} width={160} series={2} />
+              <Sparkline label="No samples" points={[]} width={160} series={3} />
+            </div>
           </div>
         </Panel>
       </div>

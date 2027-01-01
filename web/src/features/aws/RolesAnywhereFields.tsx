@@ -8,6 +8,7 @@ import { Field, Input } from '@/components/ui/Field'
 import { InlineError } from '@/components/ui/State'
 import { Segmented } from '@/components/ui/Tabs'
 import { notify } from '@/components/ui/Toast'
+import { StatusLine } from '@/components/ui/Notice'
 import { ArrowUpRightFromSquareIcon, CopyIcon } from '@/components/ui/icons'
 import {
   ACCESS_KEY_WARNING,
@@ -32,7 +33,7 @@ export const AuthModePicker = ({ value, onChange }: { value: AuthMode; onChange:
       ]}
     />
     {value === 'access_key' ?
-      <p className="text-warn text-sm">{ACCESS_KEY_WARNING}</p>
+      <StatusLine className="text-sm">{ACCESS_KEY_WARNING}</StatusLine>
     : null}
   </div>
 )
@@ -133,9 +134,9 @@ const AwsSetup = ({
       {setup ?
         <>
           {setup.name !== name ?
-            <p className="text-warn text-sm">
+            <StatusLine className="text-sm">
               The setup in AWS is for a credential named “{setup.name}”. Use that name, or set up again.
-            </p>
+            </StatusLine>
           : null}
           {setup.console_url ?
             <ol className="text-fg-subtle list-decimal space-y-1 pl-5 text-sm">

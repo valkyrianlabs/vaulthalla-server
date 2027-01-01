@@ -8,6 +8,8 @@ import { useWs } from '@/lib/query'
 import { useCan } from '@/lib/permissions'
 import { useSession } from '@/lib/session'
 import { formatDateTime } from '@/lib/format'
+import { LoadingDetail } from '@/components/ui/LoadingDetail'
+import { BackLink } from '@/components/ui/BackLink'
 import { Button } from '@/components/ui/Button'
 import { DefinitionList, PageHeader, Panel } from '@/components/ui/Panel'
 import { QueryState } from '@/components/ui/State'
@@ -15,15 +17,15 @@ import { KeyIcon, TrashIcon } from '@/components/ui/icons'
 import { Avatar } from '@/components/shell/UserMenu'
 import type { UserRecord } from '@/features/access/types'
 import { accountRules } from '@/features/access/rbac'
-import { AccountBadges, BackLink, DeniedState, Notice, Reason, StatusBadge, WithReason, roleLabel, userHref } from '@/features/access/shared'
+import { AccountBadges, DeniedState, Notice, Reason, StatusBadge, WithReason, roleLabel, userHref } from '@/features/access/shared'
 import { useAdminRoles } from '@/features/access/users/RoleSelect'
 import { AccessPanel, GroupsPanel, ProfilePanel, VaultAccessPanel } from '@/features/access/users/UserSections'
 
 // Radix dialogs load on first open, not with the page.
-const ResetPasswordDialog = dynamic(() => import('@/features/access/users/UserDialogs').then(m => m.ResetPasswordDialog))
-const DeleteUserDialog = dynamic(() => import('@/features/access/users/UserDialogs').then(m => m.DeleteUserDialog))
+const ResetPasswordDialog = dynamic(() => import('@/features/access/users/UserDialogs').then(m => m.ResetPasswordDialog), { ssr: false })
+const DeleteUserDialog = dynamic(() => import('@/features/access/users/UserDialogs').then(m => m.DeleteUserDialog), { ssr: false })
 // #360: another account's MFA (status, require, reset); the server decides who may.
-const MfaAdminPanel = dynamic(() => import('@/features/access/users/MfaAdminPanel').then(m => m.MfaAdminPanel))
+const MfaAdminPanel = dynamic(() => import('@/features/access/users/MfaAdminPanel').then(m => m.MfaAdminPanel), { ssr: false })
 
 const VIEW = ['admin.identities.users.view', 'admin.identities.admins.view']
 
@@ -43,7 +45,7 @@ export function UserDetailPage() {
           <DeniedState what="view users" />
         </>
       ) : (
-        <QueryState query={query}>{data => <UserDetail user={data.user} />}</QueryState>
+        <QueryState query={query} pending={<LoadingDetail />}>{data => <UserDetail user={data.user} />}</QueryState>
       )}
     </>
   )

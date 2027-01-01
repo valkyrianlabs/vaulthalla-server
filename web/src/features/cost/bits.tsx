@@ -46,7 +46,7 @@ export const Section = ({
 }) => (
   <section id={id} className="min-w-0 space-y-3" aria-labelledby={id ? `${id}-title` : undefined}>
     <div className="flex flex-wrap items-end justify-between gap-3">
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1 basis-72">
         <h2 id={id ? `${id}-title` : undefined} className="text-fg text-[15px] font-semibold">
           {title}
         </h2>

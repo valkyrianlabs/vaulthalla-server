@@ -156,6 +156,8 @@ const confirmStepUp = async (page: Page, what = 'Link this server with another s
   await expect(stepUp).toHaveCount(0)
 }
 
+const more = (page: Page, name: string) => page.getByRole('button', { name: `Show more about ${name}` }).click()
+
 const shoot = async (page: Page, name: string) => {
   for (const [label, size] of [
     ['desktop', { width: 1280, height: 900 }],
@@ -213,14 +215,21 @@ test.describe.serial('linked servers', () => {
 
     const vps = page.getByRole('row', { name: /vps/ })
     await expect(vps.getByTestId('peer-health-label')).toHaveText('Connected')
-    await expect(vps.getByTestId('peer-health-facts')).toHaveText(/^since .+ · it dialled · 4 ms · Vaulthalla 1\.27\.0$/)
-    await expect(vps.getByTestId('peer-node')).toHaveText('node-b-4f1c9')
-    await expect(vps.getByTestId('peer-key')).toHaveText('ab12 ab12 ab12 ab12')
-    await expect(vps.getByTestId('peer-compared-by')).toHaveText('A person')
+    await expect(vps.getByTestId('peer-health-line')).toHaveText('Connected 1 hour ago and in touch since.')
+    // The rest is there for who looks closer.
+    await expect(page.getByTestId('peer-detail')).toHaveCount(0)
+    await vps.getByRole('button', { name: 'Show more about vps' }).click()
+    const detail = page.getByTestId('peer-detail')
+    await expect(detail.getByTestId('peer-health-facts')).toHaveText(/The other server called this one.*10\.0\.0\.20.*4 ms/)
+    await expect(detail).toContainText('Vaulthalla 1.27.0')
+    await expect(detail.getByTestId('peer-node')).toHaveText('node-b-4f1c9')
+    await expect(detail.getByTestId('peer-key')).toHaveText('ab12 ab12 ab12 ab12')
+    await expect(detail.getByTestId('peer-compared-by')).toHaveText('A person')
+    await shoot(page, 'peers-open')
+    await vps.getByRole('button', { name: 'Show less about vps' }).click()
     const office = page.getByRole('row', { name: /office/ })
     await expect(office.getByTestId('peer-health-label')).toHaveText('Not connected')
-    await expect(office.getByTestId('peer-health-facts')).toContainText('connection refused · next try ')
-    await expect(office.getByTestId('peer-compared-by')).toHaveText('Desktop')
+    await expect(office.getByTestId('peer-health-line')).toContainText('Can’t reach it: connection refused. Tries again in ')
     // Unlinked rows stay listed behind a switch.
     await expect(page.getByRole('row', { name: /old-box/ })).toHaveCount(0)
     await page.getByTestId('peers-show-unlinked').check()
@@ -266,8 +275,12 @@ test.describe.serial('linked servers', () => {
     })
     const asked = () => sent.filter(f => f.command === 'peer.proxy.set').at(-1)?.payload
     await page.goto('/linked-servers')
-    await expect(page.getByRole('row', { name: /prices/ }).getByRole('button', { name: 'Proxy Mirror' })).toHaveCount(0)
-    const vps = page.getByRole('row', { name: /vps/ })
+    await more(page, 'prices')
+    await expect(page.getByTestId('peer-detail').getByRole('button', { name: 'Upgrade to full trust' })).toBeVisible()
+    await expect(page.getByTestId('peer-detail').getByRole('button', { name: 'Proxy Mirror' })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Show less about prices' }).click()
+    await more(page, 'vps')
+    const vps = page.getByTestId('peer-detail')
     await vps.getByRole('button', { name: 'Proxy Mirror' }).click()
     const dialog = page.getByRole('dialog', { name: 'Proxy Mirror with vps' })
     // Handing out another's links takes an address to do it at.
@@ -284,6 +297,7 @@ test.describe.serial('linked servers', () => {
     own = ['https://home.example.com']
     mirror = { ...mirror, peer_serves: true, peer_allows: true, addresses: ['https://files.example.com'], asks: ['serve'] }
     await page.reload()
+    await more(page, 'vps')
     const card = page.getByTestId('proxy-asks-serve')
     await expect(card).toContainText('vps asks this server to hand out its links')
     await expect(card).toContainText('would open at home.example.com')
@@ -526,6 +540,38 @@ test('reviewing an introduction never dials or accepts a pin from the relay', as
   })
 })
 
+test('a linked server is two lines; what it lacks is never a time in 1970, and what it knows is behind its arrow', async ({ page }) => {
+  await scriptPeers(page, frame =>
+    frame.command === 'peer.list' ?
+      { data: { peers: [
+        peer({
+          name: 'studio-nas',
+          health: health({
+            connected: true, since: 0, dialed_by: 'this_server', rtt_ms: 131, peer_version: '1.20.0', protocol_compatible: false,
+            price_offers: [1, 3, 41].map(hops => ({ publisher_id: `publisher-${hops}-${hex('5a')}`, hops, paired: hops === 1 })),
+          }),
+        }),
+        peer({ id: 4, node_id: 'node-new', name: 'attic', spki_sha256: hex('77aa'), last_seen_at: 0, health: health() }),
+      ] } }
+    : undefined,
+  )
+  await page.goto('/linked-servers')
+  const row = page.getByRole('row', { name: /studio-nas/ })
+  await expect(row.getByTestId('peer-health-label')).toHaveText('Needs an update')
+  await expect(row.getByTestId('peer-health-line')).toHaveText('Connected, but the two run versions that don’t fit together.')
+  await expect(page.getByRole('row', { name: /attic/ }).getByTestId('peer-health-line')).toHaveText('Not in touch yet. Waiting for the other server to call.')
+  expect((await row.boundingBox())!.height).toBeLessThan(70)
+
+  await row.getByTestId('peer-name').click()
+  const detail = page.getByTestId('peer-detail')
+  await expect(detail).toContainText('Update Vaulthalla on the older of the two servers')
+  await expect(detail.getByTestId('peer-prices').getByRole('listitem')).toHaveText([/from this server itself, its key is paired/, /3 servers away/, /41 servers away, found through others/])
+  await expect(page.locator('main')).not.toContainText(/years ago|1970/)
+  await shoot(page, 'peers-row')
+  await row.getByTestId('peer-name').click()
+  await expect(detail).toHaveCount(0)
+})
+
 test('upgrading uses the existing pin and another pairing request', async ({ page }) => {
   const existing = peer({ api_only: true })
   const sent = await scriptPeers(page, frame => {
@@ -534,7 +580,8 @@ test('upgrading uses the existing pin and another pairing request', async ({ pag
     return undefined
   })
   await page.goto('/linked-servers')
-  await page.getByRole('button', { name: 'Upgrade', exact: true }).click()
+  await more(page, 'vps')
+  await page.getByRole('button', { name: 'Upgrade to full trust' }).click()
   await expect(page.getByTestId('peer-link-key')).toHaveValue(existing.spki_sha256)
   await page.getByTestId('peer-link-start').click()
   await expect.poll(() => count(sent, 'peer.link.start')).toBe(1)
@@ -555,14 +602,15 @@ test('introduction consent is per peer and can be withdrawn on a narrow screen',
     return undefined
   })
   await page.goto('/linked-servers')
-  await page.getByRole('button', { name: 'Introductions', exact: true }).click()
+  await more(page, 'vps')
+  await page.getByRole('button', { name: 'Price introductions', exact: true }).click()
   await page.getByLabel('This server’s device address').fill('local.example.org:36972')
   await page.getByRole('button', { name: 'Save' }).click()
-  await expect(page.getByRole('button', { name: 'Introductions on' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Price introductions on' })).toBeVisible()
   await expect(page.getByTestId('peer-unlink-3')).toBeInViewport()
-  await page.getByRole('button', { name: 'Introductions on' }).click()
+  await page.getByRole('button', { name: 'Price introductions on' }).click()
   await page.getByRole('button', { name: 'Turn off' }).click()
-  await expect(page.getByRole('button', { name: 'Introductions', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Price introductions', exact: true })).toBeVisible()
   expect(sent.filter(f => f.command === 'peer.introduction.set').map(f => f.payload)).toMatchObject([
     { peer: '3', address: 'local.example.org:36972' }, { peer: '3', address: '' },
   ])

@@ -166,16 +166,17 @@ test('a change answer keeps the cached catalog and implies the severity rollup',
 
 test('the top bar badge counts what is unattended and never reads unknown or attended as healthy', () => {
   const sev = (over: Record<string, unknown>) => ({ ...severityOf(health()), ...over })
-  assert.deepEqual(badgeFor(sev({}), false), { tone: 'danger', label: '1 error', title: 'System health: 1 error', alert: true })
+  assert.deepEqual(badgeFor(sev({}), false), { tone: 'danger', label: '1 error', title: 'System health: 1 error' })
   assert.equal(badgeFor(sev({ unattended_error_count: 0, unattended_warning_count: 1 }), false).tone, 'warn')
   const quiet = badgeFor(sev({ unattended_error_count: 0, unattended_warning_count: 0 }), false)
   assert.equal(quiet.tone, 'info')
   assert.equal(quiet.label, 'Nothing new')
   assert.match(quiet.title, /1 error · 1 warning, all acknowledged or silenced/)
-  assert.equal(quiet.alert, false)
   // A server without unattended counts is read by its true counts.
   assert.equal(badgeFor({ overall_status: 'error', error_count: 2, warning_count: 0 }, false).label, '2 errors')
   assert.equal(badgeFor({ overall_status: 'healthy', error_count: 0, warning_count: 0 }, false).tone, 'ok')
+  // "info" is the server saying that nothing is wrong.
+  assert.deepEqual(badgeFor({ overall_status: 'info', error_count: 0, warning_count: 0 }, false), { tone: 'ok', label: 'No issues', title: 'System health: No issues' })
   assert.equal(badgeFor({ overall_status: 'unavailable', error_count: 0, warning_count: 0 }, false).tone, 'unknown')
   assert.equal(badgeFor({ overall_status: 'healthy' }, true).tone, 'unknown')
   assert.equal(badgeFor(undefined, false).label, 'Health unknown')

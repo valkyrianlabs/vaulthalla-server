@@ -111,7 +111,7 @@ export const NAV: NavSection[] = [
     label: 'System',
     items: [
       {
-        label: 'Sync Conflicts',
+        label: 'Sync conflicts',
         href: '/sync-conflicts',
         icon: ArrowRightArrowLeftIcon,
         shownWhen: 'syncConflicts',

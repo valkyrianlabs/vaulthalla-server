@@ -119,8 +119,8 @@ export const GroupFormDialog = ({ group, open, onOpenChange }: { group: GroupRec
             error={errors.gid?.message}
             hint={
               editing && group?.gid !== undefined
-                ? 'Maps the group to a Linux group for FUSE access. It can be changed but not removed.'
-                : 'Optional. Maps the group to a Linux group for FUSE access.'
+                ? 'The number of the Linux group this one stands for, so its members can use vault folders on the server itself. It can be changed but not removed.'
+                : 'Optional. The number of a Linux group, so its members can use vault folders on the server itself.'
             }>
             <Input id="group-gid" inputMode="numeric" className="tabular" autoComplete="off" aria-invalid={Boolean(errors.gid) || undefined} {...form.register('gid')} />
           </Field>

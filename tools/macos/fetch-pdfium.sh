@@ -61,7 +61,10 @@ actual="$(shasum -a 256 "$WORK/dl/$PDFIUM_ASSET" | awk '{print $1}')"
 log "sha256 ok: $actual"
 
 # Refuse absolute or parent-relative member names before unpacking.
-if tar -tzf "$WORK/dl/$PDFIUM_ASSET" | grep -Eq '^/|(^|/)\.\.(/|$)'; then
+# The whole listing first: under pipefail, `tar | grep -q` is false when grep leaves at a match while tar is still writing,
+# and an unsafe archive would then pass.
+members=$(tar -tzf "$WORK/dl/$PDFIUM_ASSET") || die "can't list $PDFIUM_ASSET"
+if grep -Eq '^/|(^|/)\.\.(/|$)' <<<"$members"; then
   die "archive contains unsafe paths"
 fi
 tar -xzf "$WORK/dl/$PDFIUM_ASSET" -C "$WORK/x"

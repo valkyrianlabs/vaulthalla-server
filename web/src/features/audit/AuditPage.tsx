@@ -6,13 +6,14 @@ import { useWs, useWsMutation } from '@/lib/query'
 import type { Response } from '@/lib/ws/client'
 import { WsError } from '@/lib/ws/errors'
 import { useCan } from '@/lib/permissions'
-import { formatDateTime, formatInt } from '@/lib/format'
+import { formatDateTime, formatInt, titleCase } from '@/lib/format'
 import { PageHeader, Panel } from '@/components/ui/Panel'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { Input, Select } from '@/components/ui/Field'
 import { EmptyState, ErrorState, QueryState } from '@/components/ui/State'
+import { StatusLine } from '@/components/ui/Notice'
 import { notify } from '@/components/ui/Toast'
 import type { Tone } from '@/lib/tone'
 
@@ -28,7 +29,7 @@ const COLUMNS: Column<AuditEvent>[] = [
   { key: 'seq', header: '#', cell: e => <span className="tabular-nums text-fg-subtle">{e.seq}</span>, hideBelow: 'md' },
   { key: 'time', header: 'Time', cell: e => <span className="whitespace-nowrap">{formatDateTime(e.occurred_at)}</span> },
   { key: 'action', header: 'Action', cell: e => <code className="text-xs">{e.action}</code> },
-  { key: 'outcome', header: 'Outcome', cell: e => <Badge tone={OUTCOME_TONE[e.outcome] ?? 'neutral'}>{e.outcome}</Badge> },
+  { key: 'outcome', header: 'Outcome', cell: e => <Badge tone={OUTCOME_TONE[e.outcome] ?? 'neutral'}>{titleCase(e.outcome)}</Badge> },
   { key: 'actor', header: 'Actor', cell: e => e.actor || '—', hideBelow: 'sm' },
   { key: 'message', header: 'Event', cell: e => <span className="break-words text-fg-muted">{e.message}</span> },
 ]
@@ -45,14 +46,16 @@ const VerificationPanel = ({ v }: { v: Verification }) => (
       </span>
     </div>
     {v.broken_at !== null ? (
-      <p className="mt-3 text-sm text-danger">
+      <StatusLine tone="danger" className="mt-3 text-sm">
         Broken at event {v.broken_at}: {v.problem}
-      </p>
+      </StatusLine>
     ) : null}
     {v.head_problems.length ? (
-      <ul className="mt-2 list-disc pl-5 text-sm text-danger">
+      <ul className="mt-2 space-y-1 text-sm">
         {v.head_problems.map(p => (
-          <li key={p}>{p}</li>
+          <li key={p}>
+            <StatusLine tone="danger">{p}</StatusLine>
+          </li>
         ))}
       </ul>
     ) : null}

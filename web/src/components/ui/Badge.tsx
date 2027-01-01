@@ -1,13 +1,17 @@
 import React from 'react'
 import { cn } from '@/util/cn'
 import { severityLabel, severityTone, toneClasses, type Tone } from '@/lib/tone'
+import { StatusIcon, hasStatusIcon } from '@/components/ui/StatusIcon'
 
+// A status tone always brings its icon, so a badge never says it by colour alone. `dot` is for the tones without one
+// (accent, neutral); `icon` replaces the tone's own.
 export const Badge = ({
   tone = 'neutral',
   children,
   className,
   dot = false,
   pulse = false,
+  icon: Icon,
   title,
 }: {
   tone?: Tone
@@ -15,6 +19,7 @@ export const Badge = ({
   className?: string
   dot?: boolean
   pulse?: boolean
+  icon?: React.ComponentType<React.SVGProps<SVGSVGElement>>
   title?: string
 }) => {
   const t = toneClasses[tone]
@@ -28,12 +33,7 @@ export const Badge = ({
         t.text,
         className,
       )}>
-      {dot ? (
-        <span className="relative flex size-1.5 shrink-0">
-          {pulse ? <span className={cn('absolute inline-flex size-full animate-ping rounded-full opacity-60', t.dot)} /> : null}
-          <span className={cn('relative inline-flex size-1.5 rounded-full', t.dot)} />
-        </span>
-      ) : null}
+      {Icon ? <Icon className="size-3.5 shrink-0" aria-hidden /> : dot || hasStatusIcon(tone) ? <StatusIcon tone={tone} pulse={pulse} /> : null}
       <span className="truncate">{children}</span>
     </span>
   )
@@ -44,14 +44,6 @@ export const SeverityBadge = ({ severity, label, className }: { severity?: strin
   <Badge tone={severityTone(severity)} dot className={className}>
     {label ?? severityLabel(severity)}
   </Badge>
-)
-
-export const Dot = ({ tone, className, label }: { tone: Tone; className?: string; label?: string }) => (
-  <span
-    role={label ? 'img' : undefined}
-    aria-label={label}
-    className={cn('inline-block size-2 shrink-0 rounded-full', toneClasses[tone].dot, className)}
-  />
 )
 
 export const Kbd = ({ children, className }: { children: React.ReactNode; className?: string }) => (

@@ -107,7 +107,6 @@ export function UsersPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Access"
         title="Users"
         description="Manage local sign-in accounts and see accounts attributed to linked servers."
         actions={

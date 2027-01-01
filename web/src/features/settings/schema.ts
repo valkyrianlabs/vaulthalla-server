@@ -416,7 +416,7 @@ export const SECTIONS: SectionDef[] = [
           {
             key: 'default_remote_conflict_policy',
             label: 'On conflict',
-            hint: 'Default for new S3 vaults whose bucket holds the files under their own names. Automatic: where a file changed here and in the bucket, the newer one wins. Ask: that file waits for a decision on the Sync Conflicts page or with vh sync resolve, and everything else keeps syncing.',
+            hint: 'Default for new S3 vaults whose bucket holds the files under their own names. Automatic: where a file changed here and in the bucket, the newer one wins. Ask: that file waits for a decision on the Sync conflicts page or with vh sync resolve, and everything else keeps syncing.',
             type: {
               kind: 'enum',
               options: [

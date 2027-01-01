@@ -7,6 +7,7 @@ import { invalidate, queryClient } from '@/lib/query'
 import { formatBytes, formatDateTime, formatMoney } from '@/lib/format'
 import { Button } from '@/components/ui/Button'
 import { DialogContent } from '@/components/ui/Dialog'
+import { Notice } from '@/components/ui/Notice'
 import { InlineError } from '@/components/ui/State'
 import { Stays } from '@/features/files/server/JobProgress'
 import { Line, refusal, stayRows, Waiting, type BodyProps } from '@/features/files/server/parts'
@@ -95,11 +96,11 @@ const Ask = ({ reports, folder }: { reports: CloudReport[]; folder: boolean }) =
       : cost > 0 ? <Line>Downloading all of it again costs about {formatMoney(cost, reports[0].currency ?? 'USD')}.</Line>
       : <Line>The provider doesn’t charge for downloading it again.</Line>}
       {reports.some(r => r.archived) ?
-        <div className="rounded-card border-warn/40 bg-warn-soft space-y-1.5 border p-3.5" data-testid="archived">
+        <Notice className="[&_p+p]:mt-1.5" data-testid="archived">
           <p className="text-fg text-sm font-medium">The files are archived there</p>
           <Line>Opening one takes a restore first, which lasts hours and is billed.</Line>
           {conditions.map(c => <p key={c} className="text-fg-subtle text-xs">{c}</p>)}
-        </div>
+        </Notice>
       : null}
       {lasting.length ?
         <div className="space-y-2">
