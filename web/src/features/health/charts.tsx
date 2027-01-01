@@ -126,8 +126,10 @@ export const TimeSeriesChart = ({
   const limitAt = limit?.value
   const [from, to] = span ?? [undefined, undefined]
   const [low, high] = reach ?? [0, 0]
+  // In a window of its own a single reading has its place, and a single bar its width.
+  const least = span ? 1 : 2
   const geometry = useMemo((): (Geometry & { vmin: number; vmax: number; ticks: ReturnType<typeof timeTicks> }) | null => {
-    if (points.length < 2 || width <= 0) return null
+    if (points.length < least || width <= 0) return null
     const pad = { l: 52, r: 10, t: 8, b: 22 }
     const t0 = from ?? points[0].t
     const t1 = to ?? points[points.length - 1].t
@@ -140,7 +142,7 @@ export const TimeSeriesChart = ({
     const y = (v: number) => pad.t + h - ((v - vmin) / (vmax - vmin || 1)) * h
     const ticks = timeTicks(t0, t1, Math.max(2, Math.floor(w / 92))).filter(tick => x(tick.at) > pad.l + 14 && x(tick.at) < pad.l + w - 14)
     return { pad, t0, t1, vmin, vmax, w, h, x, y, ticks, clip: `url(#${clipId})` }
-  }, [points, width, height, unit, limitAt, from, to, low, high, clipId])
+  }, [points, width, height, unit, limitAt, from, to, low, high, least, clipId])
 
   const nearest = (t: number) => points.reduce((best, p, i) => (Math.abs(p.t - t) < Math.abs(points[best].t - t) ? i : best), 0)
 
@@ -298,7 +300,7 @@ export const TimeSeriesChart = ({
             </g>
           ) : null}
         </svg>
-      ) : points.length > 1 ? null : (
+      ) : points.length >= least ? null : (
         <div className="grid h-full place-items-center rounded-control border border-dashed border-line text-xs text-fg-faint">
           {points.length === 1 ? 'One reading so far' : 'No readings yet'}
         </div>

@@ -31,6 +31,7 @@ const OutsideChanges = dynamic(() => import('@/features/outside/OutsideChanges')
 const MakeHybrid = dynamic(() => import('@/features/vaults/sync/MakeHybrid'), { ssr: false })
 const BucketStatus = dynamic(() => import('@/features/vaults/sync/BucketStatus'), { ssr: false })
 const RunStrip = dynamic(() => import('@/features/vaults/sync/runs/RunStrip'), { ssr: false })
+const StatusReasons = dynamic(() => import('@/features/vaults/sync/StatusReasons'), { ssr: false })
 const RecoveryCostPanel = dynamic(() => import('@/features/recovery/RecoveryCostPanel'), { ssr: false })
 
 // Whether the bucket holds the files under their own names.
@@ -160,6 +161,7 @@ const SyncStatus = () => {
           <Metric label="Errors 24h" value={sync.data.error_count_24h != null ? formatInt(sync.data.error_count_24h) : null} />
         </MetricGrid>
       )}
+      {sync.data ? <StatusReasons stats={sync.data} /> : null}
       {hasSeveralBuckets(vault) ? (
         <div className="mt-5">
           <BucketSyncList vaultId={vault.id} />

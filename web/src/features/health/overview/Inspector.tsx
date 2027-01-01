@@ -3,7 +3,7 @@
 // One finding, beside the overview: what and since when, the rule and its values, a chart of the metric, what it is about, what
 // can be done, and the actions. What the server didn't send has no heading and no sentence.
 
-import React, { useEffect, useLayoutEffect, useRef } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { cn } from '@/util/cn'
 import { IconButton } from '@/components/ui/IconButton'
@@ -12,7 +12,7 @@ import { ChevronRightIcon, CircleCheckIcon, XmarkIcon } from '@/components/ui/ic
 import { CommandCopy } from '@/features/vaults/CommandCopy'
 import { TimeSeriesChart } from '@/features/health/charts'
 import { FINDINGS_COPY as C } from '@/features/health/findings/copy'
-import { limitText, momentText, openText, subjectHref, subjectName, valueText, whyOf, windowText } from '@/features/health/findings/evidence'
+import { limitText, momentText, openText, subjectGroups, subjectHref, subjectName, valueText, whyOf, windowText } from '@/features/health/findings/evidence'
 import { stateText, type Finding, type HealthFindings } from '@/features/health/findings/model'
 import { FindingControls, type FindingActions } from '@/features/health/findings/useFindingActions'
 import { reducedMotion } from '@/features/health/hooks'
@@ -20,7 +20,7 @@ import { metricDisplay, metricOf, type Overview } from '@/features/health/model'
 import { CHECKS, checkIdOf } from '@/features/health/overview/checks'
 import { RollingText } from '@/features/health/overview/RollingText'
 import { useHealth } from '@/features/health/state'
-import { trendFor, type DayTrends } from '@/features/health/trends/series'
+import { DAY_SECONDS, trendFor, type DayTrends } from '@/features/health/trends/series'
 
 export interface Origin {
   // Where the title stood when the finding was opened, and its size.
@@ -95,6 +95,9 @@ const Body = ({
   const metric = why.evidence.length || !finding.metric_key ? undefined : metricOf(overview?.cards.find(c => c.id === finding.card_id), finding.metric_key)
   const reading = metric ? metricDisplay(metric) : null
   const lead = why.evidence.find(e => trendFor(trends, finding.card_id, e.metricKey, e.unit))
+  const until = trends?.until
+  // The whole day, also where the series is younger: it says "Last 24 hours".
+  const day = useMemo<[number, number] | undefined>(() => (until === undefined ? undefined : [until - DAY_SECONDS, until]), [until])
   const trend = trendFor(trends, finding.card_id, lead?.metricKey ?? finding.metric_key, lead?.unit)
   const limit = lead && trend && lead.unit === trend.unit ? limitText(lead) : null
   const tone = finding.severity === 'error' ? 'danger' : 'warn'
@@ -138,6 +141,7 @@ const Body = ({
             unit={trend.unit}
             height={180}
             label={`${trend.label}, last 24 hours`}
+            span={day}
             bars={trend.counts}
             draw
             limit={limit && lead?.threshold != null ? { value: lead.threshold, label: limit, tone } : undefined}
@@ -152,21 +156,28 @@ const Body = ({
         <section>
           <Heading>{C.about}</Heading>
           <ul className="divide-y divide-line border-y border-line text-sm" data-testid="inspector-subjects">
-            {why.subjects.map((s, i) => {
-              const href = subjectHref(s)
+            {subjectGroups(why.subjects).map((group, i) => {
+              const { at, detail } = group[0]
               return (
-                <li key={`${s.kind}-${s.id}-${i}`} className="py-2">
+                <li key={i} className="py-2">
                   <div className="flex items-baseline justify-between gap-3">
-                    {href ? (
-                      <Link href={href} aria-label={s.recordId ? C.openFailure(subjectName(s), s.at ? momentText(s.at) : null) : undefined} className="min-w-0 truncate font-medium text-accent-text hover:underline">
-                        {subjectName(s)}
-                      </Link>
-                    ) : (
-                      <span className="min-w-0 truncate font-medium text-fg">{subjectName(s)}</span>
-                    )}
-                    {s.at ? <span className="shrink-0 text-xs text-fg-subtle tabular">{momentText(s.at)}</span> : null}
+                    <span className="flex min-w-0 flex-wrap gap-x-3">
+                      {group.map(s => {
+                        const href = subjectHref(s)
+                        return href ? (
+                          <Link key={s.id} href={href} aria-label={s.recordId ? C.openFailure(subjectName(s), s.at ? momentText(s.at) : null) : undefined} className="max-w-full truncate font-medium text-accent-text hover:underline">
+                            {subjectName(s)}
+                          </Link>
+                        ) : (
+                          <span key={s.id} className="max-w-full truncate font-medium text-fg">
+                            {subjectName(s)}
+                          </span>
+                        )
+                      })}
+                    </span>
+                    {at ? <span className="shrink-0 text-xs text-fg-subtle tabular">{momentText(at)}</span> : null}
                   </div>
-                  {s.detail ? <p className="mt-0.5 break-words text-fg-muted">{s.detail}</p> : null}
+                  {detail ? <p className="mt-0.5 break-words text-fg-muted">{detail}</p> : null}
                 </li>
               )
             })}
@@ -300,7 +311,7 @@ export default function Inspector({
           <div className="shrink-0 border-t border-line px-5 py-3.5">
             {finding.state === 'active' ? null : <p className="mb-2 text-xs text-fg-subtle">{stateText(finding)}</p>}
             {finding.state !== 'active' && finding.mark?.note ? <p className="mb-2 text-xs break-words whitespace-pre-line text-fg-subtle">{C.note(finding.mark.note)}</p> : null}
-            <div className="flex flex-wrap items-center gap-1.5 empty:hidden">
+            <div className="flex flex-wrap items-center gap-1.5 empty:hidden [&>a]:w-full [&>a]:justify-between">
               <FindingControls finding={finding} actions={actions} />
             </div>
             <p className="mt-2 font-mono text-[11px] text-fg-faint select-all">{finding.class}</p>

@@ -11,7 +11,7 @@ import { ChevronDownIcon, ChevronRightIcon } from '@/components/ui/icons'
 import { formatDuration } from '@/lib/format'
 import { severityTone, toneClasses } from '@/lib/tone'
 import { FINDINGS_COPY as C } from '@/features/health/findings/copy'
-import { limitText, momentText, openText, subjectName, valueText, whyOf, windowText, type Why as WhyRaised } from '@/features/health/findings/evidence'
+import { limitText, momentText, openText, subjectGroups, subjectName, valueText, whyOf, windowText, type Why as WhyRaised } from '@/features/health/findings/evidence'
 import { stateText, type Finding } from '@/features/health/findings/model'
 import { FindingControls, type FindingActions } from '@/features/health/findings/useFindingActions'
 import { withResolved, type Resolved } from '@/features/health/overview/resolved'
@@ -38,7 +38,9 @@ const ABOUT = 3
 
 // The values a rule compared and what it is about, in a line each: enough to know why without opening the inspector.
 const Why = ({ why }: { why: WhyRaised }) => {
-  const rest = why.subjects.length - ABOUT
+  const groups = subjectGroups(why.subjects)
+  // The server names the newest failures only, and counts them all.
+  const rest = Math.max(why.subjects.length, why.evidence[0]?.metricKey === 'failed_24h' ? (why.evidence[0].value ?? 0) : 0) - groups.slice(0, ABOUT).flat().length
   if (!why.evidence.length && !why.subjects.length) return null
   return (
     <div className="mt-2 space-y-1.5 text-sm" data-testid="health-finding-why">
@@ -51,10 +53,10 @@ const Why = ({ why }: { why: WhyRaised }) => {
       ))}
       {why.subjects.length ? (
         <ul className="space-y-0.5 text-fg-muted">
-          {why.subjects.slice(0, ABOUT).map((s, i) => (
-            <li key={`${s.kind}-${s.id}-${i}`}>
-              <span className="font-medium text-fg">{subjectName(s)}</span>
-              {s.detail ? `: ${s.detail}` : null}
+          {groups.slice(0, ABOUT).map((group, i) => (
+            <li key={i}>
+              <span className="font-medium text-fg">{group.map(subjectName).join(', ')}</span>
+              {group[0].detail ? `: ${group[0].detail}` : null}
             </li>
           ))}
           {rest > 0 ? <li className="text-fg-subtle">and {rest} more</li> : null}

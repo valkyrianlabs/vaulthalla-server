@@ -41,7 +41,7 @@ const SPECIAL: Record<number, object> = {
 }
 const RUNS = Array.from({ length: 120 }, (_, i) => run(LAST - i, SPECIAL[LAST - i]))
 
-const open = async (page: Page, { capable = true, vault = VAULT as object, runs = RUNS, denied = false, path = `/vaults/${ID}/sync` } = {}) => {
+const open = async (page: Page, { capable = true, vault = VAULT as object, runs = RUNS, denied = false, stats = {} as object, path = `/vaults/${ID}/sync` } = {}) => {
   const answer = (frame: Frame): Answer | undefined => {
     const p = frame.payload ?? {}
     switch (frame.command) {
@@ -50,7 +50,7 @@ const open = async (page: Page, { capable = true, vault = VAULT as object, runs 
       case 'storage.vault.get':
         return { data: { vault } }
       case 'stats.vault.sync':
-        return { data: { stats: { vault_id: ID, overall_status: 'healthy', current_state: 'success', sync_interval_seconds: 3600, last_success_at: NOW - HOUR, error_count_24h: 1 } } }
+        return { data: { stats: { vault_id: ID, overall_status: 'healthy', current_state: 'success', sync_interval_seconds: 3600, last_success_at: NOW - HOUR, error_count_24h: 1, ...stats } } }
       case 'stats.vault.sync.runs': {
         if (denied) return { error: 'Not yours', code: 'denied' }
         const older = runs.filter(r => r.id < Number(p.before_id ?? Infinity))
@@ -160,6 +160,17 @@ test('a link leads to a run the strip doesn’t show yet, and says when one is g
   expect(new URL(page.url()).search).toBe('')
   await page.goto(`/vaults/${ID}/sync?run=12`)
   await expect(details(page)).toContainText('no longer on record')
+})
+
+test('the status says why, and a run that a limit stopped says which limit', async ({ page }) => {
+  const reason = 'S3 request budget exceeded for PUT'
+  const stopped = run(LAST, { status: 'stalled', stall_reason: reason, num_ops_total: 0, bytes_up: 0 })
+  await open(page, { runs: [stopped], stats: { overall_status: 'stalled', stalled_run_count: 1, last_stall_reason: reason } })
+  await expect(page.getByTestId('sync-status-reasons')).toHaveText(/limit of PUT requests in one run.*Request guardrails/)
+  await expect(page.getByTestId('sync-runs')).not.toContainText('no operations')
+  await mark(page, LAST).click()
+  await expect(details(page)).toContainText('limit of PUT requests')
+  await expect(details(page)).toContainText('not counted')
 })
 
 test('a local vault has runs, too; one without any says so', async ({ page }) => {
