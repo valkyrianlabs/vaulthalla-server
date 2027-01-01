@@ -1,8 +1,11 @@
 #pragma once
 
+#include "health/Evidence.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -46,6 +49,17 @@ struct RetentionStats {
 
     void finalize();
 };
+
+// One backlog that is past its time: the one rule behind cleanup_status and the retention findings.
+struct RetentionConcern {
+    std::string severity;        // "error" (overdue) or "warning"
+    health::Evidence evidence;
+    health::Subject backlog;
+};
+// The errors first. Empty while a setting it needs is missing (retentionSettingsMissing).
+[[nodiscard]] std::vector<RetentionConcern> retentionConcerns(const RetentionStats& stats);
+// The retention settings that are zero, by their name in config.yaml.
+[[nodiscard]] std::vector<std::string> retentionSettingsMissing(const RetentionStats& stats);
 
 void to_json(nlohmann::json& j, const RetentionStats& stats);
 

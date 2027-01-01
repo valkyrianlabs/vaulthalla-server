@@ -50,6 +50,9 @@ void forGrant(Filter& filter, const std::string& grantId);
 
 // Newest first; limit 1..1000.
 [[nodiscard]] Page list(const Actor& actor, const Filter& filter, std::size_t limit);
+// Changes to this server's configuration in [since, until), newest first, for the health timeline (ops::health::events).
+// Recorded as a look at the trail, like list().
+[[nodiscard]] std::vector<vh::audit::Record> configChanges(const Actor& actor, uint64_t sinceUs, uint64_t untilUs, std::size_t limit);
 [[nodiscard]] Verification verify(const Actor& actor);
 // Writes NDJSON lines: one {"type":"export",...} header, then every event in [since, until) in seq order, then the
 // signed heads that cover them. Each event carries prev_hash and hash, so the export verifies on its own

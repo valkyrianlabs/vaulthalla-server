@@ -1,4 +1,4 @@
-// `vh health [list] | ack | silence | unsilence` (design/health/findings.md): ops::health, the same checks as ws
+// `vh health [list] | events | ack | silence | unsilence` (design/health/findings.md): ops::health, the same checks as ws
 // health.* (admin.stats.view to read, admin.stats.manage to change).
 
 #include "protocols/shell/commands/all.hpp"
@@ -13,7 +13,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <charconv>
+#include <cstdio>
 #include <ctime>
 #include <string>
 
@@ -59,6 +61,26 @@ std::string format(const nlohmann::json& health) {
         out += f.at("severity").get<std::string>() + "  " + f.at("class").get<std::string>() + "  " +
                f.at("message").get<std::string>() + "\n";
         if (!f.at("mark").is_null()) out += "    " + markLine(f.at("mark")) + "\n";
+        // Why: the numbers, and what each vault, pool or service has to say that the message doesn't.
+        for (const auto& e : f.at("evidence")) out += "    " + e.at("text").get<std::string>() + "\n";
+        for (const auto& s : f.at("subjects")) {
+            if (s.at("detail").is_null()) continue;
+            auto label = s.at("kind").get<std::string>();
+            std::ranges::replace(label, '_', ' ');
+            if (!s.at("id").get_ref<const std::string&>().empty()) label += " " + s.at("id").get<std::string>();
+            out += "    " + label + ": " + s.at("detail").get<std::string>() + "\n";
+        }
+        if (!f.at("opened_at").is_null()) {
+            out += "    since " + when(f.at("opened_at"));
+            if (!f.at("opened_count_7d").is_null() && f.at("opened_count_7d").get<std::uint64_t>() > 1)
+                out += ", the " + std::to_string(f.at("opened_count_7d").get<std::uint64_t>()) + ". time in 7 days";
+            out += "\n";
+        }
+        if (f.at("state") != "active") continue;
+        if (const auto& explained = f.at("explanation"); !explained.is_null())
+            for (const auto& step : explained.at("try")) out += "    - " + step.get<std::string>() + "\n";
+        for (const auto& r : f.at("remedies"))
+            if (r.at("kind") == "shell") out += "    $ " + r.at("shell").get<std::string>() + "\n";
     }
     if (const auto& silences = health.at("silences"); !silences.empty()) {
         out += "Silenced, not active now:\n";
@@ -94,6 +116,68 @@ CommandResult list(const CommandCall& call) {
     return answer("health", wantsJson(call, "list"), [&] { return ops::health::list(call.user); }, true);
 }
 
+// "24h" (that long ago), a day or a minute in UTC, or Unix seconds.
+std::optional<std::uint64_t> healthTimeArg(const CommandCall& call, const std::string& key) {
+    const auto value = optVal(call, key);
+    if (!value) return std::nullopt;
+    std::uint64_t number = 0;
+    const auto* end = value->data() + value->size();
+    const auto [p, ec] = std::from_chars(value->data(), end, number);
+    if (ec == std::errc{} && p == end) return number;
+    if (ec == std::errc{} && p + 1 == end && (*p == 'm' || *p == 'h' || *p == 'd') && number < 100'000) {
+        const auto ago = number * (*p == 'm' ? 60 : *p == 'h' ? 3600 : 86400);
+        const auto now = static_cast<std::uint64_t>(std::time(nullptr));
+        return ago < now ? now - ago : 0;
+    }
+    std::tm tm{};
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0;
+    const bool day = value->size() == 10 && std::sscanf(value->c_str(), "%4d-%2d-%2d", &y, &mo, &d) == 3;
+    const bool minute = value->size() == 16 && std::sscanf(value->c_str(), "%4d-%2d-%2d%*1[T ]%2d:%2d", &y, &mo, &d, &h, &mi) == 5;
+    if ((day || minute) && y >= 1970 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h >= 0 && h < 24 && mi >= 0 && mi < 60) {
+        tm.tm_year = y - 1900;
+        tm.tm_mon = mo - 1;
+        tm.tm_mday = d;
+        tm.tm_hour = h;
+        tm.tm_min = mi;
+        return static_cast<std::uint64_t>(timegm(&tm));
+    }
+    throw ops::Invalid("--" + key + " takes a time ago (24h), YYYY-MM-DD or \"YYYY-MM-DD HH:MM\" (UTC) or Unix seconds, not '" +
+                       *value + "'");
+}
+
+std::string formatHealthEvents(const nlohmann::json& timeline) {
+    std::string out;
+    const auto& events = timeline.at("events");
+    if (events.empty()) out = "Nothing recorded in this time.\n";
+    for (const auto& e : events) {
+        const auto kind = e.at("kind").get<std::string>();
+        out += when(e.at("at")) + "  ";
+        if (kind == "finding_opened") out += e.at("severity").get<std::string>() + " began: ";
+        else if (kind == "finding_severity_changed")
+            out += e.at("previous_severity").get<std::string>() + " became " + e.at("severity").get<std::string>() + ": ";
+        else if (kind == "config_changed") out += "changed: ";
+        out += e.at("message").get<std::string>() + "\n";
+        if (!e.at("error").is_null()) out += "    " + e.at("error").get<std::string>() + "\n";
+    }
+    if (timeline.at("truncated").get<bool>()) out += "There are more: use --limit, or --until with the oldest time above.\n";
+    if (!timeline.at("omitted").empty()) out += "Configuration changes are left out: they need admin.audits.view.\n";
+    return out;
+}
+
+CommandResult events(const CommandCall& call) {
+    const bool json = wantsJson(call, "events");
+    return runOp("health events", [&] {
+        ops::health::EventsRequest request{.since = healthTimeArg(call, "since"), .until = healthTimeArg(call, "until")};
+        if (const auto n = optVal(call, "limit")) {
+            std::uint64_t limit = 0;
+            const auto [p, ec] = std::from_chars(n->data(), n->data() + n->size(), limit);
+            if (ec != std::errc{} || p != n->data() + n->size()) throw ops::Invalid("--limit must be a number");
+            request.limit = limit;
+        }
+        return ops::health::events(call.user, request);
+    }, [&](const nlohmann::json& timeline) { return json ? timeline.dump(2) + "\n" : formatHealthEvents(timeline); });
+}
+
 CommandResult ack(const CommandCall& call) {
     if (call.positionals.empty()) return invalid(call.constructFullArgs(), "health ack: which class?");
     return answer("health ack", wantsJson(call, "ack"), [&] {
@@ -125,6 +209,7 @@ CommandResult handle(const CommandCall& call) {
     if (call.positionals.empty()) return list(call);
     const auto [sub, subcall] = descend(call);
     if (isCommandMatch({"health", "list"}, sub)) return list(subcall);
+    if (isCommandMatch({"health", "events"}, sub)) return events(subcall);
     if (isCommandMatch({"health", "ack"}, sub)) return ack(subcall);
     if (isCommandMatch({"health", "silence"}, sub)) return silence(subcall);
     if (isCommandMatch({"health", "unsilence"}, sub)) return unsilence(subcall);

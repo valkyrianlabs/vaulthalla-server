@@ -160,6 +160,7 @@ std::vector<WsEffect> effectTable() {
         {"group.update", "write"},
         {"groups.list", "read"},
         {"groups.list.byUser", "read"},
+        {"health.events.list", "read"},
         {"health.finding.acknowledge", "write"},
         {"health.finding.silence", "write"},
         {"health.finding.unsilence", "write"},

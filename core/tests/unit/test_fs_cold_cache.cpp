@@ -175,7 +175,7 @@ TEST_F(FsColdCacheDbTest, AVaultThatKeepsFailingToSyncIsAHealthFinding) {
                      pqxx::params{vaultId, status});
         });
     };
-    const auto failing = [&] { return std::ranges::contains(db::query::sync::Event::vaultsFailing(), vaultId); };
+    const auto failing = [&] { return std::ranges::contains(db::query::sync::Event::vaultsFailing(), vaultId, &db::query::sync::Event::Failing::vault_id); };
 
     pass("success");
     pass("error");
@@ -196,11 +196,15 @@ TEST_F(FsColdCacheDbTest, TheSyncFindingNamesTheVaultsAndIsAnError) {
     EXPECT_EQ(card.severity, "healthy");
     EXPECT_TRUE(card.errors.empty());
 
-    stats::model::addSyncFailingFinding(card, {9, 13, 14});
+    stats::model::addSyncFailingFinding(card, {{.vault_id = 9, .error = "AccessDenied"}, {.vault_id = 13}, {.vault_id = 14}});
     EXPECT_EQ(card.severity, "error");
     ASSERT_EQ(card.errors.size(), 1u);
     EXPECT_EQ(card.errors.front().code, "system.storage.sync_failing");
     EXPECT_TRUE(card.errors.front().message.starts_with("Vaults 9, 13 and 14 have failed")) << card.errors.front().message;
+    ASSERT_EQ(card.errors.front().why.subjects.size(), 3u);
+    EXPECT_EQ(card.errors.front().why.subjects.front().id, "9");
+    EXPECT_EQ(card.errors.front().why.subjects.front().detail, "AccessDenied");
+    EXPECT_FALSE(card.errors.front().why.subjects.back().detail) << "no error known, none made up";
     ASSERT_TRUE(health::findClass("system.storage.sync_failing"));
 }
 

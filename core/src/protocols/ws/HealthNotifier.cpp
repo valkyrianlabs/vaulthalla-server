@@ -1,10 +1,14 @@
 #include "protocols/ws/HealthNotifier.hpp"
 
 #include "health/Findings.hpp"
+#include "health/History.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "ops/Stats.hpp"
 #include "protocols/ws/Session.hpp"
+#include "runtime/Uptime.hpp"
+
+#include <version.h>
 
 #include <nlohmann/json.hpp>
 
@@ -81,15 +85,29 @@ std::uint64_t HealthNotifier::revision() const {
 void HealthNotifier::tick(const Clock::time_point now) {
     bool evaluateNow = false;
     bool revalidateNow = false;
+    bool background = false;
     {
         std::scoped_lock lock(mutex_);
         if (subscriptions_.empty()) {
             dirty_.store(false, std::memory_order_release);  // nobody to tell: the next subscriber looks itself
-            return;
+            // Not at once: a server that is starting raises what is over a moment later.
+            if (nextBackground_ == Clock::time_point{}) nextBackground_ = now + kBackgroundInterval;
+            if (now < nextBackground_) return;
+            nextBackground_ = now + kBackgroundInterval;
+            background = true;
+        } else {
+            revalidateNow = now >= nextRevalidate_;
+            if (revalidateNow) nextRevalidate_ = now + kRevalidateInterval;
+            evaluateNow = now >= nextEvaluate_;
         }
-        revalidateNow = now >= nextRevalidate_;
-        if (revalidateNow) nextRevalidate_ = now + kRevalidateInterval;
-        evaluateNow = now >= nextEvaluate_;
+    }
+    if (background) {
+        try {
+            evaluate(now);
+        } catch (const std::exception& e) {
+            log::Registry::ws()->debug("[HealthNotifier] Health findings not evaluated: {}", e.what());
+        }
+        return;
     }
     if (revalidateNow) revalidate();
     if (dirty_.exchange(false, std::memory_order_acq_rel)) evaluateNow = true;
@@ -117,6 +135,7 @@ void HealthNotifier::evaluate(const Clock::time_point now) {
 
     std::scoped_lock lock(mutex_);
     nextEvaluate_ = now + kEvaluateInterval;
+    nextBackground_ = now + kBackgroundInterval;
     if (digest_ == digest) return;
     digest_ = std::move(digest);
     ++revision_;
@@ -169,6 +188,7 @@ nlohmann::json HealthNotifier::healthEvent(const bool subscribedEvent) const {
     nlohmann::json data = {{"revision", revision_}};
     if (!subscribedEvent) data["subscribed"] = false;  // and nothing about the findings: it may no longer see them
     else {
+        data["uptime_seconds"] = runtime::uptimeSeconds();
         data["overall_status"] = summary_.overallStatus;
         data["error_count"] = summary_.errorCount;
         data["warning_count"] = summary_.warningCount;
@@ -198,13 +218,27 @@ void HealthNotifier::reset() {
     digest_.reset();
     summary_ = {};
     nextEvaluate_ = {};
+    nextBackground_ = {};
     nextRevalidate_ = {};
     dirty_.store(false, std::memory_order_release);
 }
 
+void HealthNotifier::start() {
+    health::history::setPaused(false);
+    AsyncService::start();
+}
+
+void HealthNotifier::onStop() { health::history::setPaused(true); }
+
 void HealthNotifier::runLoop() {
+    auto nextStartRecord = Clock::now();
+    bool startRecorded = false;
     while (!shouldStop()) {
         try {
+            if (!startRecorded && Clock::now() >= nextStartRecord) {
+                startRecorded = health::history::recordServerStart(VH_VERSION);
+                nextStartRecord = Clock::now() + kEvaluateInterval;
+            }
             tick();
         } catch (const std::exception& e) {
             log::Registry::ws()->warn("[HealthNotifier] Health push pass failed: {}", e.what());

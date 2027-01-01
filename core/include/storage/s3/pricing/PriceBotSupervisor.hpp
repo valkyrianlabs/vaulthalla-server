@@ -164,6 +164,7 @@ struct ManagedPriceBotStatus {
     std::string upgrade_refused;    // a replaced executable that cannot run; the running child is kept
     std::string publish_error;      // the newest published catalog was refused ("" when none)
     bool crash_finding{false};      // repeated crashes (health finding)
+    std::size_t crash_finding_after{3};  // from how many on (not in to_json)
 
     [[nodiscard]] bool operator==(const ManagedPriceBotStatus&) const = default;
 };

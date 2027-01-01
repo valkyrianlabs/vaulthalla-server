@@ -85,6 +85,8 @@ struct FuseStatsSnapshot {
     std::uint64_t ops60m = 0;
     std::uint64_t alertableErrors60m = 0;
     std::optional<double> alertableErrorRate60m;
+    // The errnos behind alertableErrors60m, most frequent first (count = alertableCount). Not in to_json: a finding names them.
+    std::vector<FuseErrnoStatsSnapshot> alertableErrnos60m;
     std::uint64_t readBytes = 0;
     std::uint64_t writeBytes = 0;
     std::uint64_t openHandlesCurrent = 0;
@@ -140,6 +142,7 @@ private:
         std::atomic<std::int64_t> minute{-1};
         std::atomic<std::uint64_t> ops{0};
         std::atomic<std::uint64_t> alertableErrors{0};
+        std::array<std::atomic<std::uint32_t>, 134> alertableErrnos{};   // by errno; 0: one that is none of them
     };
 
     static constexpr int kErrnoBucketCount = 4096;
@@ -149,7 +152,7 @@ private:
     [[nodiscard]] static double ratio(std::uint64_t numerator, std::uint64_t denominator) noexcept;
     [[nodiscard]] static bool isExpectedError(FuseOperation op, int errnum) noexcept;
     [[nodiscard]] std::int64_t currentMinute() const noexcept;
-    void recordMinute(bool alertable) noexcept;
+    void recordMinute(std::optional<int> alertableErrno) noexcept;
 
     Clock clock_;
     // The minute under way and the 60 before it.

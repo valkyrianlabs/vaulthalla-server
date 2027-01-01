@@ -24,8 +24,8 @@ std::string classifyPool(
 ) {
     if (!present || workerCount == 0) return "degraded";
     if (queueDepth == 0 && busyWorkerCount == 0) return "idle";
-    if (queueDepth <= static_cast<std::uint64_t>(workerCount) * 2) return "normal";
-    if (queueDepth <= static_cast<std::uint64_t>(workerCount) * 8) return "pressured";
+    if (queueDepth <= static_cast<std::uint64_t>(workerCount) * kPoolPressuredAbove) return "normal";
+    if (queueDepth <= static_cast<std::uint64_t>(workerCount) * kPoolSaturatedAbove) return "pressured";
     return "saturated";
 }
 

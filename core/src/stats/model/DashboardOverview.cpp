@@ -34,6 +34,8 @@
 #include <map>
 #include <memory>
 #include <nlohmann/json.hpp>
+#include <system_error>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -157,19 +159,34 @@ void dashboardOverviewAddMetric(
     card.metrics.push_back(std::move(metric));
 }
 
+std::string dashboardOverviewList(const std::vector<std::string>& parts) {
+    std::string out;
+    for (std::size_t i = 0; i < parts.size(); ++i) out += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
+    return out;
+}
+
+std::optional<std::string> dashboardOverviewText(const std::string& value) {
+    return value.empty() ? std::nullopt : std::optional<std::string>(value);
+}
+
+// Every finding says why: `why` has the comparison that raised it, from the numbers `message` is worded with.
 void dashboardOverviewAddIssue(
     DashboardCardSummary& card,
     std::string code,
     std::string severity,
     std::string message,
+    health::Why why,
     std::optional<std::string> metricKey = std::nullopt
 ) {
+    for (auto& evidence : why.evidence)
+        if (!evidence.observedAt) evidence.observedAt = card.checkedAt > 0 ? card.checkedAt : dashboardOverviewUnixTimestamp();
     DashboardIssueSummary issue{
         .code = std::move(code),
         .severity = std::move(severity),
         .message = std::move(message),
         .href = card.href,
         .metricKey = std::move(metricKey),
+        .why = std::move(why),
     };
 
     if (issue.severity == "error") card.errors.push_back(std::move(issue));
@@ -361,11 +378,9 @@ DashboardCardSummary dashboardOverviewBuildSystemHealth(const DashboardOverviewC
         !health.shell.adminUidBound ? "unknown" : *health.shell.adminUidBound ? "healthy" : "info"
     );
 
-    if (status != "healthy") {
-        const auto severity = card.severity == "error" ? "error" : "warning";
-        dashboardOverviewAddIssue(card, "system.health.unhealthy", severity, "System health is " + status + ".");
-    }
-    if (!health.deps.fuseSession && health.deps.fuseMount != "disabled") dashboardOverviewAddIssue(card, "system.health.fuse_missing", "warning", "FUSE session is not present.", "fuse");
+    card.unchecked = health.unchecked;
+    for (auto& concern : systemHealthConcerns(health))
+        dashboardOverviewAddIssue(card, concern.code, concern.severity, concern.message, std::move(concern.why));
 
     return card;
 }
@@ -399,13 +414,7 @@ DashboardCardSummary dashboardOverviewBuildThreadPools(const DashboardOverviewCa
     dashboardOverviewAddMetric(card, "stopped", "Stopped", dashboardOverviewFormatCount(stoppedPoolCount), stoppedPoolCount == 0 ? "healthy" : "error", static_cast<double>(stoppedPoolCount));
     dashboardOverviewAddMetric(card, "degraded", "Degraded", dashboardOverviewFormatCount(degradedPoolCount), degradedPoolCount == 0 ? "healthy" : "warning", static_cast<double>(degradedPoolCount));
 
-    if (stats.overallStatus == "pressured") {
-        dashboardOverviewAddIssue(card, "system.threadpools.pressured", "warning", std::to_string(stats.pressuredPoolCount) + " thread pool(s) are pressured.", "pressure");
-    } else if (stats.overallStatus == "saturated") {
-        dashboardOverviewAddIssue(card, "system.threadpools.saturated", "error", std::to_string(stats.saturatedPoolCount) + " thread pool(s) are saturated.", "pressure");
-    } else if (stats.overallStatus == "degraded") {
-        dashboardOverviewAddIssue(card, "system.threadpools.degraded", "error", "One or more thread pools are degraded.", "workers");
-    }
+    addThreadPoolFinding(card, stats);
 
     return card;
 }
@@ -438,9 +447,14 @@ DashboardCardSummary dashboardOverviewBuildConnections(const DashboardOverviewCa
     // No finding for unauthenticated sessions merely being open (every connection starts that way, and the
     // lifecycle sweep closes the ones that never sign in): only for a pile of them.
     if (stats.status == "critical") {
-        dashboardOverviewAddIssue(card, "system.connections.unauthenticated_critical", "error", "Unauthenticated websocket sessions are accumulating.", "unauthenticated");
+        dashboardOverviewAddIssue(card, "system.connections.unauthenticated_critical", "error", std::to_string(stats.activeUnauthenticatedSessions) + " connections are open that never signed in.",
+            {.evidence = {{.rule = "connections.unauthenticated", .label = "Connections that never signed in", .metricKey = "unauthenticated",
+                           .value = static_cast<double>(stats.activeUnauthenticatedSessions), .comparison = "gte",
+                           .threshold = static_cast<double>(ConnectionStats::kUnauthenticatedFlood)}}}, "unauthenticated");
     } else if (stats.status == "unknown") {
-        dashboardOverviewAddIssue(card, "system.connections.unknown", "warning", "Session manager state is unavailable.");
+        dashboardOverviewAddIssue(card, "system.connections.unknown", "warning", "Session manager state is unavailable.",
+            {.evidence = {health::unmeasured("connections.known", "Connections could be counted")},
+             .subjects = {{.kind = "component", .id = "sessions", .reason = "not_started"}}});
     }
 
     return card;
@@ -487,11 +501,7 @@ DashboardCardSummary dashboardOverviewBuildFuse(const DashboardOverviewCardDescr
     dashboardOverviewAddMetric(card, "op_types", "Op Types", dashboardOverviewFormatCount(activeOpTypes), "info", static_cast<double>(activeOpTypes));
     dashboardOverviewAddMetric(card, "errno_types", "Errno Types", dashboardOverviewFormatCount(stats.topErrors.size()), dashboard_tone::fuseErrnoTypes(stats.topErrors.size(), stats.alertableErrnoTypes, card.severity), static_cast<double>(stats.topErrors.size()));
 
-    if (errors == "error") {
-        dashboardOverviewAddIssue(card, "system.fuse.error_rate_high", "error", "More than 10% of filesystem operations failed in the last hour.", "alertable_error_rate");
-    } else if (errors == "warning") {
-        dashboardOverviewAddIssue(card, "system.fuse.error_rate_elevated", "warning", "More than 2% of filesystem operations failed in the last hour.", "alertable_error_rate");
-    }
+    addFuseErrorFinding(card, stats);
 
     return card;
 }
@@ -572,12 +582,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     dashboardOverviewAddMetric(card, "degraded", "Degraded", dashboardOverviewFormatCount(stats.degradedVaultCount), stats.degradedVaultCount == 0 ? "healthy" : "warning", static_cast<double>(stats.degradedVaultCount));
     dashboardOverviewAddMetric(card, "backend_errors", "Errors", dashboardOverviewFormatCount(stats.errorVaultCount), stats.errorVaultCount == 0 ? "healthy" : "error", static_cast<double>(stats.errorVaultCount));
 
-    if (stats.errorVaultCount > 0) {
-        dashboardOverviewAddIssue(card, "system.storage.error_vaults", "error", std::to_string(stats.errorVaultCount) + " vault backend(s) are in error.", "vaults");
-    }
-    if (stats.degradedVaultCount > 0) {
-        dashboardOverviewAddIssue(card, "system.storage.degraded_vaults", "warning", std::to_string(stats.degradedVaultCount) + " vault backend(s) are degraded.", "vaults");
-    }
+    addVaultBackendFindings(card, stats);
     addOpaqueVaultFigures(card, stats);
     addSyncFailingFinding(card, vh::db::query::sync::Event::vaultsFailing());
     addBucketAheadFinding(card, vh::db::query::vault::RemoteAhead::waiting());
@@ -632,13 +637,7 @@ DashboardCardSummary dashboardOverviewBuildRetention(const DashboardOverviewCard
     dashboardOverviewAddMetric(card, "trash_retention", "Trash Retention", dashboardOverviewFormatDuration(stats->trashKeepSeconds), "info", static_cast<double>(stats->trashRetentionDays * 86400), "seconds");
     dashboardOverviewAddMetric(card, "cache_expiry", "Cache Expiry", dashboardOverviewFormatDuration(stats->cacheExpiryDays * 86400), "info", static_cast<double>(stats->cacheExpiryDays * 86400), "seconds");
 
-    if (stats->cleanupStatus == "overdue") {
-        dashboardOverviewAddIssue(card, "system.retention.overdue", "error", "Retention cleanup is overdue.");
-    } else if (stats->cleanupStatus == "warning") {
-        dashboardOverviewAddIssue(card, "system.retention.warning", "warning", "Some retained records are past configured cleanup thresholds.");
-    } else if (stats->cleanupStatus == "unknown") {
-        dashboardOverviewAddIssue(card, "system.retention.unknown", "warning", "Retention configuration or source tables are unavailable.");
-    }
+    addRetentionFinding(card, *stats);
 
     return card;
 }
@@ -755,6 +754,19 @@ std::string dashboardOverviewBudgetSeverity(const vh::storage::s3::pricing::Pric
     return stats.active_policies > 0 ? "healthy" : "info";
 }
 
+// What the alerts of one severity are about: a vault, else a provider, else every budget.
+std::vector<health::Subject> dashboardOverviewBudgetSubjects(const vh::storage::s3::pricing::PriceBudgetDashboardStats& stats,
+                                                             const std::string& severity) {
+    std::vector<health::Subject> out;
+    for (const auto& n : stats.active_notifications) {
+        if (n.severity != severity || n.acknowledged_at || out.size() == 8) continue;
+        if (n.vault_id) out.push_back(health::vaultSubject(*n.vault_id, n.type, dashboardOverviewText(n.title)));
+        else out.push_back({.kind = n.provider_key ? "provider" : "budget", .id = n.provider_key.value_or(""), .reason = n.type,
+                            .detail = dashboardOverviewText(n.title)});
+    }
+    return out;
+}
+
 DashboardCardSummary dashboardOverviewBuildPricingBudget(const DashboardOverviewCardDescriptor& descriptor) {
     auto card = dashboardOverviewBaseCard(descriptor);
     const auto stats = vh::storage::s3::pricing::PriceBudgetService{}.dashboardStats();
@@ -772,9 +784,13 @@ DashboardCardSummary dashboardOverviewBuildPricingBudget(const DashboardOverview
     dashboardOverviewAddMetric(card, "pending_overrides", "Overrides", dashboardOverviewFormatCount(stats.pending_overrides), stats.pending_overrides == 0 ? "healthy" : "warning", stats.pending_overrides);
 
     if (stats.blocked_syncs_24h > 0)
-        dashboardOverviewAddIssue(card, "system.pricing.blocked", "error", "S3 price budget enforcement blocked syncs in the last 24 hours.", "blocked_syncs");
+        dashboardOverviewAddIssue(card, "system.pricing.blocked", "error", "Budgets blocked " + std::to_string(stats.blocked_syncs_24h) + " sync(s) in the last 24 hours.",
+                                  {.evidence = {health::anyOf("pricing.blocked", "Syncs blocked by a budget", stats.blocked_syncs_24h, "blocked_syncs", 86400)},
+                                   .subjects = dashboardOverviewBudgetSubjects(stats, "critical")}, "blocked_syncs");
     if (stats.warning_notifications > 0)
-        dashboardOverviewAddIssue(card, "system.pricing.warnings", "warning", "Unacknowledged S3 price budget warnings are active.", "warnings");
+        dashboardOverviewAddIssue(card, "system.pricing.warnings", "warning", std::to_string(stats.warning_notifications) + " budget warning(s) wait to be acknowledged.",
+                                  {.evidence = {health::anyOf("pricing.warnings", "Unacknowledged budget warnings", stats.warning_notifications, "warnings")},
+                                   .subjects = dashboardOverviewBudgetSubjects(stats, "warning")}, "warnings");
 
     return card;
 }
@@ -814,10 +830,15 @@ DashboardCardSummary dashboardOverviewBuildPricingVaults(const DashboardOverview
 
     std::map<std::uint32_t, double> totals;
     std::uint32_t overageVaults = 0;
+    std::vector<health::Subject> overage;
     for (const auto& trend : stats.trends) {
         if (!trend.vault_id || trend.window_type != "monthly") continue;
         totals[*trend.vault_id] += dashboardOverviewBudgetNumber(trend.total_cost);
-        if (trend.projected_overage) ++overageVaults;
+        if (!trend.projected_overage) continue;
+        ++overageVaults;
+        overage.push_back(health::vaultSubject(*trend.vault_id, "projected_overage",
+                                               *trend.projected_overage + " " + trend.currency + " over its budget of " +
+                                                   trend.limit.value_or("unknown") + " this month, at the current rate"));
     }
     const auto top = std::max_element(totals.begin(), totals.end(), [](const auto& a, const auto& b) {
         return a.second < b.second;
@@ -830,7 +851,9 @@ DashboardCardSummary dashboardOverviewBuildPricingVaults(const DashboardOverview
     dashboardOverviewAddMetric(card, "projected_overage_vaults", "Overage", dashboardOverviewFormatCount(overageVaults), overageVaults == 0 ? "healthy" : "warning", overageVaults);
     if (overageVaults > 0) {
         card.severity = "warning";
-        dashboardOverviewAddIssue(card, "system.pricing.vault_overage", "warning", "One or more vaults are projected to exceed a budget.", "projected_overage_vaults");
+        dashboardOverviewAddIssue(card, "system.pricing.vault_overage", "warning", std::to_string(overageVaults) + " vault budget(s) will be exceeded this month at the current rate.",
+                                  {.evidence = {health::anyOf("pricing.projected_overage", "Vault budgets heading over", overageVaults, "projected_overage_vaults")},
+                                   .subjects = std::move(overage)}, "projected_overage_vaults");
     }
     return card;
 }
@@ -846,7 +869,9 @@ DashboardCardSummary dashboardOverviewBuildPricingAlerts(const DashboardOverview
     dashboardOverviewAddMetric(card, "warnings", "Warnings", dashboardOverviewFormatCount(stats.warning_notifications), stats.warning_notifications == 0 ? "healthy" : "warning", stats.warning_notifications);
     dashboardOverviewAddMetric(card, "active_alerts", "Active", dashboardOverviewFormatCount(stats.active_notifications.size()), stats.active_notifications.empty() ? "healthy" : "warning", static_cast<double>(stats.active_notifications.size()));
     if (stats.critical_notifications > 0)
-        dashboardOverviewAddIssue(card, "system.pricing.critical_alerts", "error", "Critical S3 budget notifications are unacknowledged.", "critical");
+        dashboardOverviewAddIssue(card, "system.pricing.critical_alerts", "error", std::to_string(stats.critical_notifications) + " critical budget alert(s) wait to be acknowledged.",
+                                  {.evidence = {health::anyOf("pricing.critical_alerts", "Unacknowledged critical budget alerts", stats.critical_notifications, "critical")},
+                                   .subjects = dashboardOverviewBudgetSubjects(stats, "critical")}, "critical");
     return card;
 }
 
@@ -856,10 +881,15 @@ DashboardCardSummary dashboardOverviewBuildPricingCatalog(const DashboardOvervie
     std::uint32_t stale = 0;
     std::uint32_t unverified = 0;
     std::uint32_t unsupported = 0;
+    std::vector<health::Subject> problems;
     for (const auto& notification : stats.active_notifications) {
+        const auto before = stale + unverified + unsupported;
         if (notification.type == "pricing.catalog_stale") ++stale;
         if (notification.type == "pricing.catalog_unverified") ++unverified;
         if (notification.type == "pricing.provider_unsupported") ++unsupported;
+        if (stale + unverified + unsupported > before)
+            problems.push_back({.kind = "provider", .id = notification.provider_key.value_or(""), .reason = notification.type,
+                                .detail = dashboardOverviewText(notification.message)});
     }
     const auto issues = stale + unverified + unsupported;
     card.severity = issues == 0 ? "healthy" : "warning";
@@ -869,7 +899,10 @@ DashboardCardSummary dashboardOverviewBuildPricingCatalog(const DashboardOvervie
     dashboardOverviewAddMetric(card, "unverified", "Unverified", dashboardOverviewFormatCount(unverified), unverified == 0 ? "healthy" : "warning", unverified);
     dashboardOverviewAddMetric(card, "unsupported", "Unsupported", dashboardOverviewFormatCount(unsupported), unsupported == 0 ? "healthy" : "warning", unsupported);
     if (issues > 0)
-        dashboardOverviewAddIssue(card, "system.pricing.catalog", "warning", "Pricing catalog health affects budget enforcement.", "catalog_issues");
+        dashboardOverviewAddIssue(card, "system.pricing.catalog", "warning", std::to_string(issues) + " problem(s) with the price catalog affect budgets: " + std::to_string(stale) + " stale, " +
+                                      std::to_string(unverified) + " unverified, " + std::to_string(unsupported) + " unsupported.",
+                                  {.evidence = {health::anyOf("pricing.catalog", "Price catalog problems", issues, "catalog_issues")},
+                                   .subjects = std::move(problems)}, "catalog_issues");
     addPricingSourceFinding(card, vh::storage::s3::pricing::pricingSourceDecisionNeeded(
                                       vh::config::Registry::get().pricing, vh::storage::s3::pricing::nodeHasPricedUpstream()));
     addManagedPriceBotFindings(card, vh::storage::s3::pricing::managedPriceBotStatus());
@@ -895,7 +928,8 @@ DashboardCardSummary dashboardOverviewBuildPricingOverrides(const DashboardOverv
     dashboardOverviewAddMetric(card, "denied", "Denied", dashboardOverviewFormatCount(denied), denied == 0 ? "healthy" : "info", denied);
     dashboardOverviewAddMetric(card, "used", "Used", dashboardOverviewFormatCount(used), "info", used);
     if (stats.pending_overrides > 0)
-        dashboardOverviewAddIssue(card, "system.pricing.pending_overrides", "warning", "S3 price budget override requests are pending.", "pending");
+        dashboardOverviewAddIssue(card, "system.pricing.pending_overrides", "warning", std::to_string(stats.pending_overrides) + " request(s) to go over a budget wait for a decision.",
+                                  {.evidence = {health::anyOf("pricing.pending_overrides", "Override requests waiting", stats.pending_overrides, "pending")}}, "pending");
     return card;
 }
 
@@ -1024,6 +1058,7 @@ void dashboardOverviewAddAttention(DashboardOverview& overview, const DashboardC
         .message = issue.message,
         .href = issue.href ? issue.href : std::optional<std::string>(card.href),
         .metricKey = issue.metricKey,
+        .why = issue.why,
     });
 }
 
@@ -1055,6 +1090,7 @@ DashboardOverview DashboardOverview::severity() {
 DashboardOverview DashboardOverview::build(const DashboardOverviewRequest& request, const bool full) {
     DashboardOverview overview;
     overview.checkedAt = dashboardOverviewUnixTimestamp();
+    overview.complete = request.cards.empty();
 
     const auto descriptors = dashboardOverviewRequestedDescriptors(request);
     overview.cards.reserve(descriptors.size());
@@ -1264,7 +1300,9 @@ void addUnexplainedFinding(DashboardCardSummary& card) {
     if (card.severity == "healthy" || card.severity == "info" || !card.warnings.empty() || !card.errors.empty()) return;
     dashboardOverviewAddIssue(card, card.id + kCardUnavailableSuffix, "warning",
                               card.available ? card.title + " reports \"" + card.severity + "\" and not why."
-                                             : card.title + " could not be checked: " + card.unavailableReason.value_or(card.summary));
+                                             : card.title + " could not be checked: " + card.unavailableReason.value_or(card.summary),
+                              {.evidence = {health::unmeasured(card.id + ".checked", card.title + " could be checked")},
+                               .subjects = {{.kind = "card", .id = card.id, .detail = card.available ? std::nullopt : card.unavailableReason}}});
 }
 
 void fillDatabaseCard(DashboardCardSummary& card, const DbStats& stats) {
@@ -1293,22 +1331,27 @@ void fillDatabaseCard(DashboardCardSummary& card, const DbStats& stats) {
     dashboardOverviewAddMetric(card, "largest_tables", "Tables", dashboardOverviewFormatCount(stats.largestTables.size()), "info", static_cast<double>(stats.largestTables.size()));
 
     if (!stats.connected) {
-        dashboardOverviewAddIssue(card, "system.db.disconnected", "error", stats.error.value_or("Database connection is unavailable."));
+        dashboardOverviewAddIssue(card, "system.db.disconnected", "error", stats.error.value_or("Database connection is unavailable."),
+                                  {.evidence = {health::notSo("db.connected", "Database connected")},
+                                   .subjects = {{.kind = "component", .id = "database", .detail = stats.error}}});
+        card.unchecked = {"system.db.critical", "system.db.warning"};
         return;
     }
     const auto worded = [&concerns](const std::string& severity) {
-        std::pair<std::string, std::optional<std::string>> out;
+        std::tuple<std::string, std::optional<std::string>, health::Why> out;
+        auto& [message, metric, why] = out;
         for (const auto& c : concerns) {
             if (c.severity != severity) continue;
-            out.first += (out.first.empty() ? "" : " ") + c.message;
-            if (!out.second) out.second = c.metricKey;
+            message += (message.empty() ? "" : " ") + c.message;
+            if (!metric) metric = c.metricKey;
+            why.evidence.push_back(c.evidence);
         }
         return out;
     };
-    if (const auto [message, metric] = worded("error"); metric)
-        dashboardOverviewAddIssue(card, "system.db.critical", "error", message, metric);
-    if (const auto [message, metric] = worded("warning"); metric)
-        dashboardOverviewAddIssue(card, "system.db.warning", "warning", message, metric);
+    if (const auto [message, metric, why] = worded("error"); metric)
+        dashboardOverviewAddIssue(card, "system.db.critical", "error", message, why, metric);
+    if (const auto [message, metric, why] = worded("warning"); metric)
+        dashboardOverviewAddIssue(card, "system.db.warning", "warning", message, why, metric);
 }
 
 void fillOperationsCard(DashboardCardSummary& card, const OperationStats& stats) {
@@ -1347,17 +1390,161 @@ void fillOperationsCard(DashboardCardSummary& card, const OperationStats& stats)
 void addOperationFindings(DashboardCardSummary& card, const OperationStats& stats) {
     const auto stalled = stats.stalledOperations + stats.stalledShareUploads;
     const auto failed = stats.failedOperations24h + stats.failedShareUploads24h;
-    if (stalled > 0)
-        dashboardOverviewAddIssue(card, "system.operations.stalled", "error", "One or more operations or uploads appear stalled.", "stalled");
-    if (failed > 0)
-        dashboardOverviewAddIssue(card, "system.operations.failed_recent", "warning", "Operations or uploads failed in the last 24 hours.", "failed_24h");
+    if (stalled > 0) {
+        health::Why why{.evidence = {health::anyOf("operations.stalled", "Operations and uploads that don't move", stalled, "stalled")}};
+        const auto oldest = [&](const char* kind, const char* metric, const std::uint64_t count, const std::optional<std::uint64_t> age) {
+            if (count == 0) return;
+            why.subjects.push_back({.kind = "operation", .id = kind, .reason = "stalled",
+                                    .detail = std::to_string(count) + (age ? ", the oldest for " + dashboardOverviewFormatDuration(*age) : "")});
+            if (age && *age > stats.staleThresholdSeconds)
+                why.evidence.push_back({.rule = std::string("operations.stalled.") + kind, .label = "Oldest that doesn't move",
+                                        .metricKey = metric, .value = static_cast<double>(*age), .unit = "seconds",
+                                        .comparison = "gt", .threshold = static_cast<double>(stats.staleThresholdSeconds)});
+        };
+        const bool pending = stats.oldestPendingOperationAgeSeconds.value_or(0) > stats.oldestInProgressOperationAgeSeconds.value_or(0);
+        oldest("file_operation", pending ? "oldest_pending" : "oldest_active", stats.stalledOperations,
+               pending ? stats.oldestPendingOperationAgeSeconds : stats.oldestInProgressOperationAgeSeconds);
+        oldest("share_upload", "oldest_upload", stats.stalledShareUploads, stats.oldestActiveUploadAgeSeconds);
+        dashboardOverviewAddIssue(card, "system.operations.stalled", "error",
+                                  std::to_string(stalled) + " operation(s) or upload(s) have not moved for more than " +
+                                      dashboardOverviewFormatDuration(stats.staleThresholdSeconds) + ".", std::move(why), "stalled");
+    }
+    if (failed > 0) {
+        health::Why why{.evidence = {health::anyOf("operations.failed", "Failed operations and uploads", failed, "failed_24h", 86400)}};
+        for (const auto& e : stats.recentOperationErrors) {
+            // The latest eight of any time, cancelled ones too. The path stays out: whoever sees the health need not see the vault.
+            if (e.status == "cancelled" || (e.occurredAt && *e.occurredAt + 86400 < stats.checkedAt)) continue;
+            why.subjects.push_back({.kind = "operation", .id = e.source, .name = e.operation, .reason = "failed", .detail = e.error,
+                                    .at = e.occurredAt});
+        }
+        dashboardOverviewAddIssue(card, "system.operations.failed_recent", "warning",
+                                  std::to_string(failed) + " operation(s) or upload(s) failed in the last 24 hours.", std::move(why),
+                                  "failed_24h");
+    }
+}
+
+void addThreadPoolFinding(DashboardCardSummary& card, const ThreadPoolManagerSnapshot& stats) {
+    if (stats.overallStatus == "healthy") return;
+    const auto& wanted = stats.overallStatus;  // "degraded", "saturated" or "pressured", which are also a pool's
+    health::Why why;
+    std::vector<std::string> names;
+    double worst = 0.0;
+    for (const auto& pool : stats.pools) {
+        if (pool.status != wanted) continue;
+        worst = std::max(worst, pool.pressureRatio);
+        names.push_back(pool.name + (wanted == "degraded" ? " (no workers)" : " (" + std::to_string(pool.queueDepth) + " waiting, " +
+                                                                                   std::to_string(pool.workerCount) + " workers)"));
+        why.subjects.push_back({.kind = "pool", .id = pool.name, .reason = wanted,
+                                .detail = std::to_string(pool.queueDepth) + " jobs waiting for " + std::to_string(pool.workerCount) + " workers"});
+    }
+    if (wanted == "degraded") {
+        why.evidence = {health::anyOf("threadpools.without_workers", "Worker pools without workers", names.size())};
+        dashboardOverviewAddIssue(card, "system.threadpools.degraded", "error",
+                                  "Worker pools have no workers: " + dashboardOverviewList(names) + ".", std::move(why), "workers");
+        return;
+    }
+    const bool saturated = wanted == "saturated";
+    // Without a degraded pool the worst of these is the worst of all: the card's "pressure".
+    why.evidence = {{.rule = "threadpools.queue_per_worker", .label = "Jobs waiting per worker", .metricKey = "pressure", .value = worst,
+                     .comparison = "gt", .threshold = static_cast<double>(saturated ? kPoolSaturatedAbove : kPoolPressuredAbove)}};
+    if (saturated)
+        dashboardOverviewAddIssue(card, "system.threadpools.saturated", "error",
+                                  "Worker pools are saturated: " + dashboardOverviewList(names) + ".", std::move(why), "pressure");
+    else
+        dashboardOverviewAddIssue(card, "system.threadpools.pressured", "warning",
+                                  "Worker pools are under pressure: " + dashboardOverviewList(names) + ".", std::move(why), "pressure");
+}
+
+void addFuseErrorFinding(DashboardCardSummary& card, const FuseStatsSnapshot& stats) {
+    const auto severity = fuseErrorSeverity(stats);
+    if (severity == "healthy") return;
+    const bool high = severity == "error";
+    health::Why why{.evidence = {{.rule = "fuse.error_rate", .label = "Failed filesystem operations", .metricKey = "alertable_error_rate",
+                                  .value = stats.alertableErrorRate60m, .unit = "ratio", .comparison = "gt",
+                                  .threshold = high ? kFuseErrorRateError : kFuseErrorRateWarning, .windowSeconds = 3600}}};
+    std::vector<std::string> names;
+    for (const auto& e : stats.alertableErrnos60m) {
+        names.push_back(std::to_string(e.count) + " " + e.name);
+        why.subjects.push_back({.kind = "errno", .id = e.name,
+                                .name = e.errnoValue > 0 ? std::optional(std::generic_category().message(e.errnoValue)) : std::nullopt,
+                                .detail = std::to_string(e.count) + " in the last hour"});
+    }
+    const auto message = dashboardOverviewFormatPercent(stats.alertableErrorRate60m.value_or(0.0)) +
+                         " of filesystem operations failed in the last hour (" + std::to_string(stats.alertableErrors60m) + " of " +
+                         std::to_string(stats.ops60m) + (names.empty() ? std::string{} : ": " + dashboardOverviewList(names)) + ").";
+    if (high) dashboardOverviewAddIssue(card, "system.fuse.error_rate_high", "error", message, std::move(why), "alertable_error_rate");
+    else dashboardOverviewAddIssue(card, "system.fuse.error_rate_elevated", "warning", message, std::move(why), "alertable_error_rate");
+}
+
+void addVaultBackendFindings(DashboardCardSummary& card, const StorageBackendStats& stats) {
+    const auto collect = [&](const std::string& status, std::string& list) {
+        health::Why why;
+        for (const auto& v : stats.vaults) {
+            if (v.backendStatus != status) continue;
+            const std::string words = v.statusReason == "inactive"       ? "it is turned off"
+                                      : v.statusReason == "low_space"    ? "it is almost out of space"
+                                      : v.statusReason == "no_bucket"    ? "it has no bucket"
+                                      : v.statusReason == "not_started"  ? "its storage did not start"
+                                      : v.statusReason == "stats_failed" ? "its storage could not be read"
+                                                                         : "the reason is unknown";
+            list += (list.empty() ? "" : "; ") + (v.vaultId > 0 ? "vault " + std::to_string(v.vaultId) : std::string("a vault")) + ": " + words;
+            auto subject = health::vaultSubject(v.vaultId, dashboardOverviewText(v.statusReason),
+                                                v.lastProviderError ? v.lastProviderError : std::optional(words), v.vaultName);
+            if (v.vaultId == 0) subject.id.clear();
+            why.subjects.push_back(std::move(subject));
+            if (v.statusEvidence) why.evidence.push_back(*v.statusEvidence);
+        }
+        if (why.evidence.empty()) why.evidence = {health::anyOf("storage." + status, "Vaults with a problem", why.subjects.size())};
+        return why;
+    };
+    std::string list;
+    if (stats.errorVaultCount > 0) {
+        auto why = collect("error", list);
+        dashboardOverviewAddIssue(card, "system.storage.error_vaults", "error",
+                                  std::to_string(stats.errorVaultCount) + " vault(s) can't use their storage: " + list + ".", std::move(why), "vaults");
+    }
+    list.clear();
+    if (stats.degradedVaultCount > 0) {
+        auto why = collect("degraded", list);
+        dashboardOverviewAddIssue(card, "system.storage.degraded_vaults", "warning",
+                                  std::to_string(stats.degradedVaultCount) + " vault(s) have a storage problem: " + list + ".", std::move(why), "vaults");
+    }
+}
+
+void addRetentionFinding(DashboardCardSummary& card, const RetentionStats& stats) {
+    health::Why why;
+    if (const auto missing = retentionSettingsMissing(stats); !missing.empty()) {
+        for (const auto& name : missing) {
+            why.evidence.push_back({.rule = "retention.setting", .label = name, .value = 0.0, .comparison = "eq", .threshold = 0.0});
+            why.subjects.push_back({.kind = "setting", .id = name, .reason = "zero"});
+        }
+        dashboardOverviewAddIssue(card, "system.retention.unknown", "warning",
+                                  "Cleanup can't be judged, as these settings are zero: " + dashboardOverviewList(missing) + ".", std::move(why));
+        return;
+    }
+    const auto concerns = retentionConcerns(stats);
+    if (concerns.empty()) return;
+    std::string list;
+    for (const auto& concern : concerns) {
+        list += (list.empty() ? "" : "; ") + concern.evidence.label + ": " +
+                health::valueText(concern.evidence.value, concern.evidence.unit);
+        why.evidence.push_back(concern.evidence);
+        why.subjects.push_back(concern.backlog);
+    }
+    if (concerns.front().severity == "error")
+        dashboardOverviewAddIssue(card, "system.retention.overdue", "error", "Cleanup is overdue. " + list + ".", std::move(why));
+    else
+        dashboardOverviewAddIssue(card, "system.retention.warning", "warning", "Records are past their cleanup time. " + list + ".",
+                                  std::move(why));
 }
 
 void addPricingSourceFinding(DashboardCardSummary& card, const bool decisionNeeded) {
     if (!decisionNeeded) return;
     dashboardOverviewAddIssue(card, "system.pricing.source_undecided", "warning",
                               "A pricing source has not been chosen: this server has S3 storage and makes no price "
-                              "estimates until you choose Full Sovereignty or Sovereignty with Cloud Fallback.");
+                              "estimates until you choose Full Sovereignty or Sovereignty with Cloud Fallback.",
+                              {.evidence = {health::notSo("pricing.source_chosen", "Pricing source chosen")},
+                               .subjects = {{.kind = "setting", .id = "pricing.source_policy"}}});
     if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";
 }
 
@@ -1378,28 +1565,42 @@ void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats
     }
     if (stats.vaultCountTotal == 0 && hosted == 0)
         dashboardOverviewAddIssue(card, "system.storage.no_vaults", "warning", "No vault backends are available.",
-                                  "vaults");
+                                  {.evidence = {{.rule = "storage.vaults", .label = "Vaults with storage", .metricKey = "vaults",
+                                                 .value = 0.0, .comparison = "lt", .threshold = 1.0}}}, "vaults");
 }
 
-void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigned int>& vaultIds) {
-    if (vaultIds.empty()) return;
-    std::string ids;
-    for (std::size_t i = 0; i < vaultIds.size(); ++i)
-        ids += (i == 0 ? "" : i + 1 == vaultIds.size() ? " and " : ", ") + std::to_string(vaultIds[i]);
+void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::Event::Failing>& vaults) {
+    if (vaults.empty()) return;
+    using Runs = vh::db::query::sync::Event;
+    std::vector<std::string> names;
+    health::Why why{.evidence = {{.rule = "sync.failing_runs", .label = "Syncs that failed in a row",
+                                  .value = static_cast<double>(Runs::kFailingRuns), .comparison = "gte",
+                                  .threshold = static_cast<double>(Runs::kFailingRuns)}}};
+    for (const auto& v : vaults) {
+        names.push_back(std::to_string(v.vault_id));
+        why.subjects.push_back(health::vaultSubject(v.vault_id, "sync_failed", v.error));
+        if (v.last_at) why.subjects.back().at = static_cast<std::uint64_t>(*v.last_at);
+    }
+    const auto ids = dashboardOverviewList(names);
     dashboardOverviewAddIssue(card, "system.storage.sync_failing", "error",
-                              (vaultIds.size() == 1 ? "Vault " + ids + " has" : "Vaults " + ids + " have") +
+                              (vaults.size() == 1 ? "Vault " + ids + " has" : "Vaults " + ids + " have") +
                                   " failed every recent sync. Changes may not be reaching the upstream storage.",
-                              "vaults");
+                              std::move(why), "vaults");
     card.severity = "error";
 }
 
 void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<vh::storage::bucket_ahead::Row>& buckets) {
     std::vector<unsigned int> restored, copied;   // vaults, each once
+    health::Why why;
     for (const auto& b : buckets) {
         if (b.accepted()) continue;   // the next pass takes it in
         auto& of = b.moved() ? copied : restored;
-        if (of.empty() || of.back() != b.vault_id) of.push_back(b.vault_id);
+        if (!of.empty() && of.back() == b.vault_id) continue;
+        of.push_back(b.vault_id);
+        why.subjects.push_back(health::vaultSubject(b.vault_id, b.moved() ? "changed_under_this_name" : "newer_than_this_server"));
+        if (b.found_at > 0) why.subjects.back().at = static_cast<std::uint64_t>(b.found_at);
     }
+    why.evidence = {health::anyOf("storage.bucket_ahead", "Buckets that wait for a decision", why.subjects.size())};
     const auto subject = [](const std::vector<unsigned int>& ids) {
         std::string list;
         for (std::size_t i = 0; i < ids.size(); ++i)
@@ -1417,24 +1618,44 @@ void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<vh::sto
     dashboardOverviewAddIssue(card, "system.storage.bucket_ahead", "error",
                               message + " Nothing is written there until someone decides, once for all of them: vh vault remote "
                                         "catch-up all.",
-                              "vaults");
+                              std::move(why), "vaults");
     card.severity = "error";
 }
 
 void addOutsideChangesFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::OutsideChange::Event>& events) {
     if (events.empty()) return;
     std::string text;
-    for (const auto& e : events)
+    health::Why why{.evidence = {health::anyOf("sync.outside_changes", "Changes to decide about", events.size())}};
+    for (const auto& e : events) {
+        why.subjects.push_back(health::vaultSubject(e.vault_id, e.let_go > 0 ? "versions_gone" : e.ends_at ? "versions_end" : "large_change",
+                                                    std::to_string(e.open) + " file(s) to decide about"));
+        if (e.last_at > 0) why.subjects.back().at = static_cast<std::uint64_t>(e.last_at);
         text += (text.empty() ? "" : " ") + vh::sync::outside::describe(e, std::to_string(e.vault_id), std::time(nullptr));
+    }
     dashboardOverviewAddIssue(card, "system.storage.outside_changes", "warning",
-                              text + " Decide on the Sync page, or with vh vault sync outside.", "vaults");
+                              text + " Decide on the Sync page, or with vh vault sync outside.", std::move(why), "vaults");
     if (card.severity == "healthy") card.severity = "warning";
 }
 
 void addLowDiskFinding(DashboardCardSummary& card, const std::optional<vh::trash::DiskState>& state) {
     if (!state || !state->warns()) return;
+    health::Why why{.subjects = {{.kind = "disk", .id = "vaults", .reason = state->disk.full() ? "full" : state->disk.low() ? "low" : "was_low"}}};
+    const health::Evidence free{.rule = "storage.disk_free", .label = "Free on this server's disk",
+                                .value = static_cast<double>(state->disk.free), .unit = "bytes"};
+    if (state->disk.full()) {
+        why.evidence.push_back(free);
+        why.evidence.back().comparison = "lte";
+        why.evidence.back().threshold = static_cast<double>(state->disk.kept_free);
+    } else if (state->disk.low()) {
+        why.evidence.push_back(free);
+        why.evidence.back().comparison = "lt";
+        why.evidence.back().threshold = static_cast<double>(state->disk.low_below);
+    }
+    if (state->emptied_files > 0)
+        why.evidence.push_back(health::anyOf("trash.emptied_early", "Files that left the trash early", state->emptied_files, std::nullopt,
+                                             static_cast<std::uint64_t>(std::chrono::seconds(vh::trash::kTellFor).count())));
     dashboardOverviewAddIssue(card, "system.storage.low_disk", state->disk.full() ? "error" : "warning", vh::trash::describe(*state),
-                              "disk");
+                              std::move(why), "disk");
     if (state->disk.full()) card.severity = "error";
     else if (state->disk.low() && card.severity == "healthy") card.severity = "warning";
 }
@@ -1442,15 +1663,21 @@ void addLowDiskFinding(DashboardCardSummary& card, const std::optional<vh::trash
 void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<vh::db::query::fs::LocalSpace::Unmet>& vaults) {
     if (vaults.empty()) return;
     std::string list;
-    for (const auto& v : vaults)
+    health::Why why;
+    for (const auto& v : vaults) {
+        why.evidence.push_back({.rule = "storage.local_limit", .label = "Vault " + std::to_string(v.vault_id) + " on this disk",
+                                .value = static_cast<double>(v.bytes), .unit = "bytes", .comparison = "gt",
+                                .threshold = static_cast<double>(v.limit)});
+        why.subjects.push_back(health::vaultSubject(v.vault_id, "over_local_limit"));
         list += (list.empty() ? "" : "; ") + std::string("vault ") + std::to_string(v.vault_id) + " has " +
                 units::sizeText(v.bytes) + " on this server with a limit of " +
                 units::sizeText(v.limit);
+    }
     // Nothing is at risk: the files stay because deleting them would not be safe, or because somebody keeps them. It leaves
     // the card's own severity alone.
     dashboardOverviewAddIssue(card, "system.storage.local_limit_unmet", "warning",
                               "More stays on this server's disk than its limit, as nothing else may be freed: " + list +
-                                  ". vh fs free <vault> / lists what stays and why.", "vaults");
+                                  ". vh fs free <vault> / lists what stays and why.", std::move(why), "vaults");
 }
 
 void addFilesLostFinding(DashboardCardSummary& card, const std::vector<vh::db::query::fs::LocalSpace::LostFile>& files) {
@@ -1458,22 +1685,34 @@ void addFilesLostFinding(DashboardCardSummary& card, const std::vector<vh::db::q
     std::map<uint32_t, vh::vault::local_space::Count> byVault;
     for (const auto& f : files) byVault[f.vault_id].add(f.size_bytes);
     std::string list;
-    for (const auto& [vault, count] : byVault)
+    health::Why why{.evidence = {health::anyOf("storage.files_lost", "Files without content anywhere", files.size())}};
+    for (const auto& [vault, count] : byVault) {
+        why.subjects.push_back(health::vaultSubject(vault, "files_lost", dashboardOverviewFormatCount(count.files) + " file(s), " +
+                                                                             units::sizeText(count.bytes)));
         list += (list.empty() ? "" : "; ") + dashboardOverviewFormatCount(count.files) + " file(s), " +
                 units::sizeText(count.bytes) + ", of vault " + std::to_string(vault);
+    }
     // Paths stay out of it: whoever sees the server's health need not see the vault.
     dashboardOverviewAddIssue(card, "system.storage.files_lost", "error",
                               "The content of files is neither on this server's disk nor in their bucket any more: " + list +
                                   ". Their objects were deleted or replaced in the bucket. Nothing was removed from the vault; "
                                   "vh fs keep show <vault> / lists them. A version the bucket kept, or another copy, can "
-                                  "bring them back.", "vaults");
+                                  "bring them back.", std::move(why), "vaults");
     card.severity = "error";
 }
 
 void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vh::vault::local_space::Stuck>& vaults) {
     if (vaults.empty()) return;
     std::string list;
+    health::Why why;
+    std::uint64_t staying = 0;
     for (const auto& v : vaults) {
+        for (const auto& [reason, count] : v.stays) {
+            staying += count.files;
+            why.subjects.push_back(health::vaultSubject(v.vault_id, std::string(vh::vault::local_space::code(reason)),
+                                                        dashboardOverviewFormatCount(count.files) + " file(s), " +
+                                                            units::sizeText(count.bytes)));
+        }
         list += (list.empty() ? "" : " ") + std::string("Vault ") + std::to_string(v.vault_id) + ": ";
         bool first = true;
         for (const auto& [why, count] : v.stays) {
@@ -1483,10 +1722,11 @@ void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vh::vaul
         }
         list += ".";
     }
+    why.evidence = {health::anyOf("storage.cloud_stays", "Files that can't leave this disk", staying)};
     // Nothing is at risk, so the card's own severity stays.
     dashboardOverviewAddIssue(card, "system.storage.cloud_stays", "warning",
                               "Files that are to be stored in the cloud only stay on this server's disk. " + list +
-                                  " vh fs store <vault> / lists them.", "vaults");
+                                  " vh fs store <vault> / lists them.", std::move(why), "vaults");
 }
 
 void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& stopped,
@@ -1498,39 +1738,63 @@ void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& 
         return out;
     };
     std::vector<std::string> parts;
+    health::Why why;
     if (!stopped.empty()) {
-        for (const auto v : stopped) parts.push_back(std::to_string(v));
+        why.evidence = {health::anyOf("storage.bucket_stopped", "Buckets that aren't the same", stopped.size())};
+        for (const auto v : stopped) {
+            parts.push_back(std::to_string(v));
+            why.subjects.push_back(health::vaultSubject(v, "bucket_changed"));
+        }
         card.severity = "error";
         dashboardOverviewAddIssue(card, "system.storage.bucket_stopped", "error",
                                   std::string(parts.size() == 1 ? "The bucket of vault " : "The buckets of vaults ") + listed(parts) +
                                       (parts.size() == 1 ? " isn't the one it knew" : " aren't the ones they knew") +
                                       ": files that were there are gone, and Vaulthalla's own index with them. Syncing stopped, and "
                                       "nothing was removed here. Files that only the bucket had are lost. See which, then upload "
-                                      "everything again or disconnect the bucket: vh vault sync bucket <vault>.", "vaults");
+                                      "everything again or disconnect the bucket: vh vault sync bucket <vault>.", std::move(why), "vaults");
     }
     if (!held.empty()) {
         parts.clear();
-        for (const auto& v : held) parts.push_back(std::to_string(v.files) + " in vault " + std::to_string(v.vault_id));
+        std::uint64_t files = 0;
+        why = {};
+        for (const auto& v : held) {
+            files += v.files;
+            parts.push_back(std::to_string(v.files) + " in vault " + std::to_string(v.vault_id));
+            why.subjects.push_back(health::vaultSubject(v.vault_id, "held", std::to_string(v.files) + " file(s)"));
+        }
+        why.evidence = {health::anyOf("storage.files_unsent", "Files that wait", files)};
         dashboardOverviewAddIssue(card, "system.storage.files_unsent", "warning",
                                   "Files wait and aren't sent to their bucket: " + listed(parts) +
                                       ". They changed on both sides, or the bucket's change couldn't be taken over. vh vault sync "
-                                      "bucket <vault> says which and why.", "vaults");
+                                      "bucket <vault> says which and why.", std::move(why), "vaults");
     }
     if (!neverSent.empty()) {
         parts.clear();
-        for (const auto& v : neverSent)
+        std::uint64_t files = 0;
+        why = {};
+        for (const auto& v : neverSent) {
+            files += v.files;
             parts.push_back("vault " + std::to_string(v.vault_id) + ": " + std::to_string(v.files) + " (" +
                             ::vh::units::sizeText(v.bytes) + ")");
+            why.subjects.push_back(health::vaultSubject(v.vault_id, "never_sent", std::to_string(v.files) + " file(s), " +
+                                                                                      ::vh::units::sizeText(v.bytes)));
+        }
+        why.evidence = {health::anyOf("storage.never_sent", "Files sent for the first time", files, std::nullopt, 7 * 86400)};
         dashboardOverviewAddIssue(card, "system.storage.never_sent", "warning",
-                                  "Files were never sent to their bucket. They are being uploaded now. " + listed(parts) + ".", "vaults");
+                                  "Files were never sent to their bucket. They are being uploaded now. " + listed(parts) + ".",
+                                  std::move(why), "vaults");
     }
     if (!joined.empty()) {
         parts.clear();
-        for (const auto v : joined) parts.push_back(std::to_string(v));
+        why = {.evidence = {health::anyOf("storage.server_joined", "Vaults another server joined", joined.size(), std::nullopt, 7 * 86400)}};
+        for (const auto v : joined) {
+            parts.push_back(std::to_string(v));
+            why.subjects.push_back(health::vaultSubject(v, "server_joined"));
+        }
         dashboardOverviewAddIssue(card, "system.storage.server_joined", "warning",
                                   std::string("Another server joined ") + (parts.size() == 1 ? "vault " : "vaults ") + listed(parts) +
                                       ". What is changed or deleted there happens here, too; what it deletes goes to the trash. vh vault "
-                                      "sync info <vault> names the servers.", "vaults");
+                                      "sync info <vault> names the servers.", std::move(why), "vaults");
     }
 }
 
@@ -1545,7 +1809,16 @@ void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh
         return (some.size() == 1 ? "The opaque copy of " : "The opaque copies of ") + list;
     };
     std::vector<const vh::db::query::mirror::BehindLink*> failed, behind;
-    for (const auto& l : links) (l.state == "failed" ? failed : behind).push_back(&l);
+    health::Why why;
+    for (const auto& l : links) {
+        (l.state == "failed" ? failed : behind).push_back(&l);
+        why.subjects.push_back(health::vaultSubject(l.vault_id, l.reason ? l.reason : std::optional<std::string>(l.state),
+                                                    "opaque copy, link " + std::to_string(l.link_id)));
+        if (l.behind_since > 0) why.subjects.back().at = static_cast<std::uint64_t>(l.behind_since);
+    }
+    if (!failed.empty()) why.evidence.push_back(health::anyOf("mirror.opaque_failed", "Opaque copies that failed", failed.size()));
+    if (!behind.empty())
+        why.evidence.push_back(health::anyOf("mirror.opaque_behind", "Opaque copies not current for more than a day", behind.size()));
     std::string message;
     if (!failed.empty())
         message = listOf(failed, true) + (failed.size() == 1 ? " has failed and is" : " have failed and are") +
@@ -1554,7 +1827,7 @@ void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh
         message += (message.empty() ? "" : " ") + listOf(behind, false) + (behind.size() == 1 ? " has" : " have") +
                    " not been current for more than a day; publishing is retried.";
     const auto severity = failed.empty() ? "warning" : "error";
-    dashboardOverviewAddIssue(card, "system.storage.opaque_copy_behind", severity, message, "vaults");
+    dashboardOverviewAddIssue(card, "system.storage.opaque_copy_behind", severity, message, std::move(why), "vaults");
     if (!failed.empty()) card.severity = "error";
     else if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";
 }
@@ -1562,6 +1835,12 @@ void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh
 void addOpaqueCopyRemovedFinding(DashboardCardSummary& card, const std::vector<vh::db::query::mirror::OpaqueLink>& links) {
     if (links.empty()) return;
     std::string list;
+    health::Why why{.evidence = {health::anyOf("mirror.opaque_removed", "Opaque copies removed by their host", links.size())}};
+    for (const auto& l : links) {
+        const auto detail = "link " + std::to_string(l.id) + ", linked server " + std::to_string(l.peer_id);
+        if (l.vault_id) why.subjects.push_back(health::vaultSubject(*l.vault_id, "host_removed", detail));
+        else why.subjects.push_back({.kind = "vault", .reason = "host_removed", .detail = detail});
+    }
     for (std::size_t i = 0; i < links.size(); ++i)
         list += (i == 0 ? "" : i + 1 == links.size() ? " and " : ", ") +
                 (links[i].vault_id ? "vault " + std::to_string(*links[i].vault_id) : std::string("a deleted vault")) +
@@ -1570,7 +1849,7 @@ void addOpaqueCopyRemovedFinding(DashboardCardSummary& card, const std::vector<v
                          (links.size() == 1 ? " was" : " were") +
                          " removed by the operator of the server that held it; nothing is published there any more. "
                          "Offer the vault again for a new copy (vh mirror opaque offer).";
-    dashboardOverviewAddIssue(card, "system.storage.opaque_copy_removed", "error", message, "vaults");
+    dashboardOverviewAddIssue(card, "system.storage.opaque_copy_removed", "error", message, std::move(why), "vaults");
     card.severity = "error";
 }
 
@@ -1586,16 +1865,30 @@ void addAwsFindings(DashboardCardSummary& card, const vh::aws::Overview& aws) {
     if (!aws.failing.empty()) {
         std::string message;
         bool unusable = false;
+        health::Why why{.evidence = {health::anyOf("aws.sessions_failing", "AWS sign-ins that fail", aws.failing.size())}};
         for (const auto& status : aws.failing) {
             join(message, status.error, " ");
             unusable = unusable || !status.usable;
+            why.subjects.push_back({.kind = "aws_credentials", .id = status.label, .reason = status.usable ? "renewal_failing" : "unavailable",
+                                    .detail = dashboardOverviewText(status.error)});
+            if (status.failing_since)
+                why.subjects.back().at = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+                                                                        status.failing_since->time_since_epoch()).count());
         }
         dashboardOverviewAddIssue(card, "system.storage.aws_credentials_failing", unusable ? "error" : "warning", message,
-                                  "vaults");
+                                  std::move(why), "vaults");
         raise(unusable);
     }
 
     std::string expiring;
+    health::Why ending;
+    const auto endsSoon = [&](const std::string& kind, const std::string& id, const vl::sigv4::TimePoint at, const std::chrono::days limit) {
+        ending.subjects.push_back({.kind = kind, .id = id, .reason = at <= aws.now ? "expired" : "expiring"});
+        ending.evidence.push_back({.rule = "aws.certificate_left", .label = "Time left of " + id,
+                                   .value = static_cast<double>(std::chrono::duration_cast<std::chrono::seconds>(at - aws.now).count()),
+                                   .unit = "seconds", .comparison = "lt",
+                                   .threshold = static_cast<double>(std::chrono::seconds(limit).count())});
+    };
     bool expired = false;
     const auto daysLeft = [&aws](const vl::sigv4::TimePoint at) {
         return std::chrono::duration_cast<std::chrono::days>(at - aws.now).count();
@@ -1605,25 +1898,33 @@ void addAwsFindings(DashboardCardSummary& card, const vh::aws::Overview& aws) {
         return at <= aws.now ? std::string("has expired") : "expires in " + std::to_string(daysLeft(at)) + " day(s)";
     };
     for (const auto& file : aws.files)
-        if (file.expires - aws.now < vh::aws::kCertificateWarning)
+        if (file.expires - aws.now < vh::aws::kCertificateWarning) {
+            endsSoon("certificate_file", file.path, file.expires, vh::aws::kCertificateWarning);
             join(expiring, "The certificate file " + file.path + " (" + file.label + ") " + when(file.expires) +
                                "; put a renewed one in its place.", " ");
-    if (aws.authority && aws.authority->not_after - aws.now < vh::aws::kAuthorityWarning)
+        }
+    if (aws.authority && aws.authority->not_after - aws.now < vh::aws::kAuthorityWarning) {
+        endsSoon("certificate_authority", "this server's AWS certificate authority", aws.authority->not_after, vh::aws::kAuthorityWarning);
         join(expiring, "This server's AWS certificate authority " + when(aws.authority->not_after) +
                            "; replace it with vh aws authority rotate.", " ");
+    }
     if (!expiring.empty()) {
         dashboardOverviewAddIssue(card, "system.storage.aws_certificate_expiring", expired ? "error" : "warning", expiring,
-                                  "vaults");
+                                  std::move(ending), "vaults");
         raise(expired);
     }
 
     if (!aws.access_keys.empty()) {
         std::string list;
-        for (const auto& key : aws.access_keys) join(list, key.label + " (" + key.convert + ")", ", ");
+        health::Why why{.evidence = {health::anyOf("aws.access_keys", "AWS access keys in use", aws.access_keys.size())}};
+        for (const auto& key : aws.access_keys) {
+            join(list, key.label + " (" + key.convert + ")", ", ");
+            why.subjects.push_back({.kind = "access_key", .id = key.label, .detail = key.convert});
+        }
         // Advice, not a fault: it leaves the card's own severity alone.
         dashboardOverviewAddIssue(card, "system.storage.aws_access_keys", "warning",
                                   "Long-lived AWS access keys are in use. IAM Roles Anywhere is recommended; convert them: " +
-                                      list + ".", "vaults");
+                                      list + ".", std::move(why), "vaults");
     }
 }
 
@@ -1636,17 +1937,27 @@ void addManagedPriceBotFindings(DashboardCardSummary& card, const vh::storage::s
         const auto why = bot.state == "not_installed" || bot.state == "refused" ? bot.reason : bot.upgrade_refused;
         dashboardOverviewAddIssue(card, "system.pricing.price_bot_unavailable", "warning",
                                   "This server's own price bot cannot run" + (why.empty() ? std::string{} : ": " + why) +
-                                      ". Under Full Sovereignty this server has no prices until it can.");
+                                      ". Under Full Sovereignty this server has no prices until it can.",
+                                  {.evidence = {health::notSo("pricing.price_bot.runs", "Price bot can run")},
+                                   .subjects = {{.kind = "service", .id = "price_bot",
+                                                 .reason = bot.state == "refused" ? bot.refusal : bot.state == "not_installed" ? bot.state : "upgrade_refused",
+                                                 .detail = dashboardOverviewText(why)}}});
     }
     if (bot.crash_finding)
         dashboardOverviewAddIssue(card, "system.pricing.price_bot_crashing", "warning",
                                   "This server's own price bot has crashed " + std::to_string(bot.consecutive_crashes) +
                                       " times in a row" + (bot.reason.empty() ? std::string{} : " (" + bot.reason + ")") +
-                                      "; it is restarted after a growing delay.");
+                                      "; it is restarted after a growing delay.",
+                                  {.evidence = {{.rule = "pricing.price_bot.crashes", .label = "Crashes in a row",
+                                                 .value = static_cast<double>(bot.consecutive_crashes), .comparison = "gte",
+                                                 .threshold = static_cast<double>(bot.crash_finding_after)}},
+                                   .subjects = {{.kind = "service", .id = "price_bot", .reason = "crashing", .detail = dashboardOverviewText(bot.reason)}}});
     if (bot.state == "refused" && bot.refusal == "configuration")
         dashboardOverviewAddIssue(card, "system.pricing.price_bot_config_refused", "warning",
                                   "This server's own price bot refused its configuration (exit 78) and is not "
-                                  "restarted until the executable or its configuration changes.");
+                                  "restarted until the executable or its configuration changes.",
+                                  {.evidence = {health::notSo("pricing.price_bot.configuration", "Price bot accepts its configuration")},
+                                   .subjects = {{.kind = "service", .id = "price_bot", .reason = "configuration", .detail = dashboardOverviewText(bot.reason)}}});
     if (card.warnings.size() != before &&
         (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown"))
         card.severity = "warning";

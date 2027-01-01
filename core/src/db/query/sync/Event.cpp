@@ -232,11 +232,29 @@ void Event::heartbeat(const EventPtr& event) {
     });
 }
 
-std::vector<unsigned int> Event::vaultsFailing() {
+std::vector<Event::Failing> Event::vaultsFailing() {
     return Transactions::exec("SyncEvent::vaultsFailing", [&](pqxx::work& txn) {
-        std::vector<unsigned int> out;
+        std::vector<Failing> out;
         for (const auto& row : txn.exec(pqxx::prepped{"sync_event.vaults_failing"}, pqxx::params{kFailingRuns}))
-            out.push_back(row[0].as<unsigned int>());
+            out.push_back({.vault_id = row[0].as<unsigned int>(), .error = row[1].as<std::optional<std::string>>(),
+                           .last_at = row[2].as<std::optional<std::time_t>>()});
+        return out;
+    });
+}
+
+std::vector<Event::FailedRun> Event::failedBetween(const std::uint64_t since, const std::uint64_t until, const std::size_t limit) {
+    return Transactions::exec("SyncEvent::failedBetween", [&](pqxx::work& txn) {
+        std::vector<FailedRun> out;
+        for (const auto& row : txn.exec("SELECT EXTRACT(EPOCH FROM e.timestamp_end)::bigint, e.vault_id, v.name, "
+                                        "       COALESCE(NULLIF(e.error_message, ''), NULLIF(e.error_code, '')) "
+                                        "FROM sync_event e JOIN vault v ON v.id = e.vault_id "
+                                        "WHERE e.status = 'error' AND e.timestamp_end >= to_timestamp($1::bigint) "
+                                        "  AND e.timestamp_end < to_timestamp($2::bigint) "
+                                        "ORDER BY e.timestamp_end DESC, e.id DESC LIMIT $3",
+                                        pqxx::params{static_cast<long long>(since), static_cast<long long>(until),
+                                                     static_cast<long long>(limit)}))
+            out.push_back({.at = static_cast<std::uint64_t>(row[0].as<long long>()), .vault_id = row[1].as<unsigned int>(),
+                           .vault_name = row[2].as<std::string>(), .error = row[3].as<std::optional<std::string>>()});
         return out;
     });
 }

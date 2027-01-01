@@ -165,6 +165,22 @@ std::vector<vh::audit::Record> Trail::list(const Filter& f, const std::size_t li
     });
 }
 
+std::vector<vh::audit::Record> Trail::ofActions(const std::vector<std::string>& actions, const uint64_t sinceUs,
+                                                const uint64_t untilUs, const std::size_t limit) {
+    return Transactions::exec("audit::Trail::ofActions", [&](pqxx::work& txn) {
+        std::vector<vh::audit::Record> out;
+        for (const auto row : txn.exec(
+                 std::string("SELECT ") + kRecordColumns +
+                     " FROM audit_event WHERE occurred_us >= $1 AND occurred_us < $2 AND outcome IN ('success', 'info') "
+                     "AND EXISTS (SELECT 1 FROM jsonb_array_elements_text($3::jsonb) a "
+                     "            WHERE action = a OR (right(a, 1) = '.' AND starts_with(action, a))) "
+                     "ORDER BY seq DESC LIMIT $4",
+                 pqxx::params{sinceUs, untilUs, nlohmann::json(actions).dump(), static_cast<int64_t>(limit)}))
+            out.push_back(recordFrom(row));
+        return out;
+    });
+}
+
 uint64_t Trail::count() {
     return Transactions::exec("audit::Trail::count", [](pqxx::work& txn) {
         return txn.exec("SELECT COUNT(*) FROM audit_event").one_field().as<uint64_t>();

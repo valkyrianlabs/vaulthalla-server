@@ -1,5 +1,7 @@
 #pragma once
 
+#include "health/Evidence.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -20,6 +22,9 @@ struct StorageVaultBackendStats {
     std::optional<std::uint64_t> cacheSizeBytes;
     std::optional<std::uint64_t> vaultSizeBytes;
     std::string backendStatus = "unknown";
+    // What made it "degraded" or "error", set where that is decided; not in to_json, a finding tells it.
+    std::string statusReason;                       // inactive | low_space | no_bucket | not_started | stats_failed
+    std::optional<health::Evidence> statusEvidence;
     std::optional<bool> minFreeSpaceOk;
     std::optional<bool> upstreamEncryptionEnabled;
     std::optional<std::string> bucket;

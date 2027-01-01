@@ -9,13 +9,58 @@ std::vector<WsModel> healthModels() {
 
     out.push_back(model("HealthRemedy",
         "Something a person can do about a finding (core/src/health/Catalog.cpp to_json). It only names a place or an "
-        "existing command: running it goes through that command's own permission check and confirmation.",
+        "existing command: running it goes through that command's own permission check and confirmation. A client that "
+        "doesn't know a kind leaves the remedy out.",
         {str("id").desc("Stable within its class."), str("label"),
-         str("kind").oneOf({"open", "command"}),
+         str("kind").oneOf({"open", "command", "shell"}),
          str("href").nullable().desc("kind open: the console's route (\"/cost#budget-alerts\")."),
          str("command").nullable().desc("kind command: an existing ws command."),
          anyOf("payload", {"object", "null"}).desc("kind command: its payload."),
-         str("effect").oneOf({"read", "write", "destructive"}).nullable().desc("kind command: the command's effect.")}));
+         str("effect").oneOf({"read", "write", "destructive"}).nullable().desc("kind command: the command's effect."),
+         str("shell").opt().nullable().desc("kind shell: a line for a terminal on the server, to show with a copy button. "
+                                            "Never run by a client. <vault> stands for a vault's name or id.")}));
+
+    out.push_back(model("HealthEvidence",
+        "One comparison behind a finding (core/src/health/Evidence.cpp to_json): `value` `comparison` `threshold` is true, "
+        "or was when the finding opened. The server owns the thresholds: show them, never judge by them.",
+        {str("rule").desc("Stable name of the rule: \"fuse.error_rate\"."), str("label").desc("What was measured."),
+         str("metric_key").nullable().desc("The metric of the finding's card that shows this value."),
+         number("value").nullable().desc("null: unknown."),
+         str("unit").oneOf({"count", "ratio", "bytes", "seconds", "boolean"}).desc("ratio: 0.05 is 5%. boolean: 0 or 1."),
+         str("comparison").oneOf({"gt", "gte", "lt", "lte", "eq"}).nullable(), number("threshold").nullable(),
+         uinteger("window_seconds").nullable().desc("Measured over this long; null: at that moment."),
+         uinteger("observed_at").nullable().desc("Epoch seconds."),
+         str("text").desc("The same as a line for people: \"Failed filesystem operations: 5.3% in the last hour (reported "
+                          "above 2%)\".")}));
+
+    out.push_back(model("HealthSubject",
+        "What a finding is about (core/src/health/Evidence.cpp to_json). Never a file's name.",
+        {str("kind").desc("vault, pool, service, component, listener, errno, operation, backlog, setting, provider, "
+                          "aws_credentials and others: treat one you don't know as text."),
+         str("id").desc("Of its kind: a vault's id, a pool's name, \"EIO\". May be empty."), str("name").nullable(),
+         str("reason").nullable().desc("A stable word: \"low_space\"."), str("detail").nullable().desc("For people."),
+         uinteger("at").nullable().desc("When it happened (epoch seconds).")}));
+
+    out.push_back(model("HealthExplanation",
+        "What a class of finding means, for whoever runs the server (core/src/health/Catalog.cpp).",
+        {str("meaning"), strArray("causes").desc("What it usually is, not what it is this time."),
+         strArray("try").desc("What to do, in order.")}));
+
+    out.push_back(model("HealthEvent",
+        "Something that happened on this server (ops::health::events). Every field is there; what doesn't apply to the "
+        "kind is null, or empty for the arrays.",
+        {str("kind").oneOf({"server_started", "version_changed", "finding_opened", "finding_severity_changed", "finding_cleared",
+                            "sync_failed", "config_changed"}),
+         uinteger("at").desc("Epoch seconds."), str("message"),
+         str("severity").oneOf({"warning", "error"}).nullable().desc("finding_cleared: the last one it had."),
+         str("previous_severity").oneOf({"warning", "error"}).nullable(),
+         str("class").nullable().desc("finding_*: the finding's class."), str("subject").nullable(),
+         str("title").nullable().desc("finding_*: what the class means."),
+         uinteger("opened_at").nullable().desc("finding_*: when this occurrence began."),
+         objectArray("evidence", "HealthEvidence").desc("finding_*: at that moment."), objectArray("subjects", "HealthSubject"),
+         str("version").nullable().desc("server_started, version_changed."), str("previous_version").nullable(),
+         uinteger("vault_id").nullable(), str("vault_name").nullable(), str("error").nullable().desc("sync_failed."),
+         str("action").nullable().desc("config_changed: the audit trail's action."), str("actor").nullable()}));
 
     out.push_back(model("HealthFindingMark",
         "What an operator said about a finding class (core/src/health/Findings.cpp to_json; health_finding_state).",
@@ -36,12 +81,18 @@ std::vector<WsModel> healthModels() {
          boolean("notifies").desc("Whether the class is worth interrupting someone for."),
          str("state").oneOf({"active", "acknowledged", "silenced"}),
          object("mark", "HealthFindingMark").nullable().desc("The mark behind the state; null while active."),
-         objectArray("remedies", "HealthRemedy")}));
+         objectArray("remedies", "HealthRemedy"),
+         objectArray("evidence", "HealthEvidence").opt().desc("The numbers that raised it (capability health.evidence)."),
+         objectArray("subjects", "HealthSubject").opt().desc("What it is about: which vaults, pools, services."),
+         uinteger("opened_at").opt().nullable().desc("Since when it is open (epoch seconds); null: not known now."),
+         uinteger("opened_count_7d").opt().nullable().desc("How often it opened in the last 7 days, this time included."),
+         object("explanation", "HealthExplanation").opt().nullable()}));
 
     out.push_back(model("HealthFindingClass",
         "A class of health finding (core/src/health/Catalog.cpp to_json).",
         {str("class"), str("card_id"), str("title"), str("max_severity").oneOf({"warning", "error"}),
-         boolean("notifies"), objectArray("remedies", "HealthRemedy")}));
+         boolean("notifies"), objectArray("remedies", "HealthRemedy"),
+         object("explanation", "HealthExplanation").opt()}));
 
     out.push_back(model("HealthFindings",
         "The health answer (ops::health::list): the dashboard's status and counts as they are, the counts without "

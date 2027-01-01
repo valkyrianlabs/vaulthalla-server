@@ -17,6 +17,7 @@
 #include "db/Transactions.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
+#include "health/History.hpp"
 #include "identities/Manager.hpp"
 #include "rbac/identities/User.hpp"
 #include "mirror/access/Access.hpp"
@@ -66,6 +67,7 @@ inline void resetIdKeyedState(const bool seeded = true) {
     vh::trash::setDiskForTesting([] {
         return std::filesystem::space_info{.capacity = 1ULL << 40, .free = 1ULL << 39, .available = 1ULL << 39};
     });
+    vh::health::history::resetForTesting();   // findings that waited for the database
     auto& deps = vh::runtime::Deps::get();
     deps.fsCache = seeded ? std::make_shared<vh::fs::cache::Registry>() : nullptr;
     if (deps.storageManager) deps.storageManager->initStorageEngines();

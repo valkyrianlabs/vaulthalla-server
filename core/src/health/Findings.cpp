@@ -1,6 +1,7 @@
 #include "health/Findings.hpp"
 
 #include "db/query/health/FindingState.hpp"
+#include "health/History.hpp"
 #include "log/Registry.hpp"
 #include "stats/model/DashboardOverview.hpp"
 
@@ -42,7 +43,21 @@ struct Raised {
     std::uint32_t warnings = 0;
     std::uint64_t checkedAt = 0;
     std::vector<Active> active;
+    history::Seen seen;
 };
+
+history::Seen seenIn(const stats::model::DashboardOverview& overview) {
+    history::Seen seen;
+    for (const auto& card : overview.cards) {
+        seen.unchecked.insert(card.unchecked.begin(), card.unchecked.end());
+        for (const auto& metric : card.metrics) seen.metrics[{card.id, metric.key}] = metric.numericValue;
+    }
+    return seen;
+}
+
+// What can't be judged now is not over: its acknowledgement waits, too.
+void forgetWhatIsOver(std::vector<Key> stale, const std::vector<Active>& active, const std::vector<Mark>& marks,
+                      const history::Seen& seen, std::uint64_t now);
 
 std::function<std::vector<Active>()>& testSource() {
     static std::function<std::vector<Active>()> source;
@@ -67,6 +82,7 @@ Raised raisedNow() {
     out.warnings = overview.warningCount;
     out.checkedAt = overview.checkedAt;
     out.active = activeFindings(overview);
+    out.seen = seenIn(overview);
     return out;
 }
 
@@ -77,6 +93,18 @@ void forget(const std::vector<Key>& stale) {
     } catch (const std::exception& e) {
         log::Registry::vaulthalla()->warn("[health] stale finding state not removed: {}", e.what());
     }
+}
+
+void forgetWhatIsOver(std::vector<Key> stale, const std::vector<Active>& active, const std::vector<Mark>& marks,
+                      const history::Seen& seen, const std::uint64_t now) {
+    const auto unknown = history::unknownClasses(active, seen);
+    std::erase_if(stale, [&](const Key& key) {
+        if (!unknown.contains(key.first) || std::ranges::any_of(active, [&](const auto& a) { return a.code == key.first; })) return false;
+        return std::ranges::none_of(marks, [&](const auto& m) {
+            return m.cls == key.first && m.subject == key.second && m.expiresAt && *m.expiresAt <= now;
+        });
+    });
+    forget(stale);
 }
 
 }
@@ -142,7 +170,8 @@ std::vector<Active> activeFindings(const stats::model::DashboardOverview& overvi
                        .title = item.title,
                        .message = item.message,
                        .href = item.href,
-                       .metricKey = item.metricKey});
+                       .metricKey = item.metricKey,
+                       .why = item.why});
     return out;
 }
 
@@ -186,8 +215,16 @@ void setActiveSourceForTesting(std::function<std::vector<Active>()> source) { te
 
 Snapshot snapshot() {
     const auto raised = raisedNow();
-    auto resolved = resolve(raised.active, readMarks(), nowSeconds());
-    forget(resolved.stale);
+    const auto now = nowSeconds();
+    const auto marks = readMarks();
+    auto resolved = resolve(raised.active, marks, now);
+    forgetWhatIsOver(std::move(resolved.stale), raised.active, marks, raised.seen, now);
+    const auto since = history::record(raised.active, raised.seen, now);
+    for (auto& finding : resolved.findings)
+        if (const auto it = since.find({finding.raised.code, finding.raised.subject}); it != since.end()) {
+            finding.openedAt = it->second.openedAt;
+            finding.opened7d = it->second.opened7d;
+        }
     return {.overallStatus = raised.status,
             .errorCount = raised.errors,
             .warningCount = raised.warnings,
@@ -199,8 +236,15 @@ Snapshot snapshot() {
 }
 
 void annotate(stats::model::DashboardOverview& overview) {
-    auto resolved = resolve(activeFindings(overview), readMarks(), nowSeconds());
-    forget(resolved.stale);
+    const auto active = activeFindings(overview);
+    const auto marks = readMarks();
+    const auto now = nowSeconds();
+    auto resolved = resolve(active, marks, now);
+    if (overview.complete) {
+        const auto seen = seenIn(overview);
+        forgetWhatIsOver(std::move(resolved.stale), active, marks, seen, now);
+        (void)history::record(active, seen, now);
+    }
     // resolve() keeps the order of activeFindings(), which is the attention list's.
     for (std::size_t i = 0; i < overview.attention.size() && i < resolved.findings.size(); ++i)
         overview.attention[i].state = resolved.findings[i].state;
@@ -211,9 +255,11 @@ void annotate(stats::model::DashboardOverview& overview) {
 std::string digest(const Snapshot& snapshot) {
     std::vector<std::string> parts;
     parts.reserve(snapshot.findings.size() + snapshot.silences.size());
-    for (const auto& finding : snapshot.findings)
-        parts.push_back(finding.raised.code + "\x1f" + finding.raised.subject + "\x1f" + finding.raised.severity + "\x1f" +
-                        finding.state);
+    for (const auto& finding : snapshot.findings) {
+        auto part = finding.raised.code + "\x1f" + finding.raised.subject + "\x1f" + finding.raised.severity + "\x1f" + finding.state;
+        for (const auto& s : finding.raised.why.subjects) part += "\x1f" + s.kind + ":" + s.id + ":" + s.reason.value_or("");
+        parts.push_back(std::move(part));
+    }
     for (const auto& mark : snapshot.silences)
         parts.push_back("~" + mark.cls + "\x1f" + mark.subject + "\x1f" + mark.severity + "\x1f" +
                         std::to_string(mark.expiresAt.value_or(0)));
@@ -256,7 +302,12 @@ void to_json(nlohmann::json& j, const Finding& finding) {
         {"notifies", cls ? cls->notifies : true},
         {"state", finding.state},
         {"mark", finding.mark ? nlohmann::json(*finding.mark) : nlohmann::json(nullptr)},
-        {"remedies", cls ? nlohmann::json(cls->remedies) : nlohmann::json::array()},
+        {"remedies", cls ? nlohmann::json(remediesFor(*cls, finding.raised.why.subjects)) : nlohmann::json::array()},
+        {"evidence", finding.raised.why.evidence},
+        {"subjects", finding.raised.why.subjects},
+        {"opened_at", finding.openedAt ? nlohmann::json(*finding.openedAt) : nlohmann::json(nullptr)},
+        {"opened_count_7d", finding.opened7d ? nlohmann::json(*finding.opened7d) : nlohmann::json(nullptr)},
+        {"explanation", cls ? nlohmann::json(cls->explanation) : nlohmann::json(nullptr)},
     };
 }
 

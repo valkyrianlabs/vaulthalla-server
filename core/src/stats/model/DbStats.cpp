@@ -20,18 +20,29 @@ std::vector<DbConcern> dbConcerns(const DbStats& stats) {
 
     if (stats.connectionsMax && *stats.connectionsMax > 0) {
         const auto ratio = static_cast<double>(stats.connectionsTotal) / static_cast<double>(*stats.connectionsMax);
-        if (ratio >= 0.80)
-            out.push_back({.metricKey = "connections", .severity = ratio >= 0.95 ? "error" : "warning",
+        const bool critical = ratio >= kDbConnectionsCritical;
+        if (ratio >= kDbConnectionsWarning)
+            out.push_back({.metricKey = "connections", .severity = critical ? "error" : "warning",
                            .message = std::to_string(stats.connectionsTotal) + " of " + std::to_string(*stats.connectionsMax) +
-                                      " database connections are in use."});
+                                      " database connections are in use.",
+                           .evidence = {.rule = "db.connections", .label = "Database connections in use", .value = ratio,
+                                        .unit = "ratio", .comparison = "gte",
+                                        .threshold = critical ? kDbConnectionsCritical : kDbConnectionsWarning}});
     }
-    if (const auto age = stats.oldestTransactionAgeSeconds; age && *age >= kDbOldestTransactionWarningSeconds)
+    if (const auto age = stats.oldestTransactionAgeSeconds; age && *age >= kDbOldestTransactionWarningSeconds) {
+        const bool critical = *age >= kDbOldestTransactionCriticalSeconds;
         out.push_back({.metricKey = "oldest_tx",
-                       .severity = *age >= kDbOldestTransactionCriticalSeconds ? "error" : "warning",
-                       .message = "A database transaction has been open for " + std::to_string(*age / 3600) + " hour(s)."});
+                       .severity = critical ? "error" : "warning",
+                       .message = "A database transaction has been open for " + std::to_string(*age / 3600) + " hour(s).",
+                       .evidence = {.rule = "db.oldest_transaction", .label = "Oldest open transaction", .metricKey = "oldest_tx",
+                                    .value = static_cast<double>(*age), .unit = "seconds", .comparison = "gte",
+                                    .threshold = static_cast<double>(critical ? kDbOldestTransactionCriticalSeconds
+                                                                              : kDbOldestTransactionWarningSeconds)}});
+    }
     if (const auto deadlocks = stats.deadlocks24h.value_or(0); deadlocks > 0)
         out.push_back({.metricKey = "deadlocks", .severity = "warning",
-                       .message = std::to_string(deadlocks) + " database deadlock(s) in the last 24 hours."});
+                       .message = std::to_string(deadlocks) + " database deadlock(s) in the last 24 hours.",
+                       .evidence = health::anyOf("db.deadlocks", "Database deadlocks", deadlocks, "deadlocks", kDbDayWindowSeconds)});
     return out;
 }
 

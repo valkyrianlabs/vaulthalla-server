@@ -1,6 +1,7 @@
 #include "stats/model/RetentionStats.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <nlohmann/json.hpp>
 
 namespace vh::stats::model {
@@ -18,31 +19,61 @@ std::uint64_t twiceDaysAsSeconds(const std::uint64_t days) {
 
 }
 
+std::vector<std::string> retentionSettingsMissing(const RetentionStats& stats) {
+    std::vector<std::string> out;
+    if (stats.syncEventRetentionDays == 0) out.emplace_back("sync.event_audit_retention_days");
+    if (stats.syncEventMaxEntries == 0) out.emplace_back("sync.event_audit_max_entries");
+    if (stats.auditLogRetentionDays == 0) out.emplace_back("auditing.trail.retention_days");
+    if (stats.cacheExpiryDays == 0) out.emplace_back("caching.thumbnails.expiry_days");
+    return out;
+}
+
+std::vector<RetentionConcern> retentionConcerns(const RetentionStats& stats) {
+    if (!retentionSettingsMissing(stats).empty()) return {};
+    std::vector<RetentionConcern> overdue, late;
+    // Told from the first one on; overdue above `limit`.
+    const auto check = [&](const char* id, const char* name, const char* label, const char* metric, const char* unit,
+                           const std::uint64_t value, const std::uint64_t limit, const bool anyIsLate) {
+        const bool over = value > limit;
+        if (!over && (!anyIsLate || value == 0)) return;
+        const health::Evidence evidence{.rule = std::string("retention.") + metric, .label = label, .metricKey = metric,
+                                        .value = static_cast<double>(value), .unit = unit, .comparison = "gt",
+                                        .threshold = over ? static_cast<double>(limit) : 0.0};
+        (over ? overdue : late).push_back({.severity = over ? "error" : "warning", .evidence = evidence,
+                                           .backlog = {.kind = "backlog", .id = id, .name = name,
+                                                       .detail = health::describe(evidence)}});
+    };
+    constexpr auto never = std::numeric_limits<std::uint64_t>::max();
+    check("trash", "Trash", "Files in the trash past their time", "overdue", "count", stats.trashedFilesPastRetentionCount, 100, true);
+    check("trash", "Trash", "Trash past its time", "overdue_bytes", "bytes", stats.trashedBytesPastRetention, 1024ull * 1024 * 1024, false);
+    check("sync_events", "Sync history", "Sync runs past their time", "sync_backlog", "count", stats.syncEventsPastRetentionCount,
+          std::max<std::uint64_t>(1000, stats.syncEventMaxEntries / 10), true);
+    check("audit_events", "Audit trail", "Audit events past their time", "audit_backlog", "count",
+          stats.auditLogEntriesPastRetentionCount, 1000, true);
+    check("preview_cache", "Preview cache", "Expired previews", "cache_expired", "count", stats.cacheEntriesExpired, 1000, true);
+    if (stats.cacheMaxSizeBytes > 0)
+        check("preview_cache", "Preview cache", "Preview cache size", "cache_bytes", "bytes", stats.cacheBytesTotal, stats.cacheMaxSizeBytes, false);
+    check("preview_cache", "Preview cache", "Previews that could go", "cache_candidates", "count", stats.cacheEvictionCandidates, never, true);
+    if (const auto limit = twiceDaysAsSeconds(stats.auditLogRetentionDays);
+        stats.oldestAuditLogAgeSeconds && *stats.oldestAuditLogAgeSeconds > limit) {
+        const health::Evidence evidence{.rule = "retention.audit_age", .label = "Age of the oldest audit event",
+                                        .value = static_cast<double>(*stats.oldestAuditLogAgeSeconds), .unit = "seconds",
+                                        .comparison = "gt", .threshold = static_cast<double>(limit)};
+        overdue.push_back({.severity = "error", .evidence = evidence,
+                           .backlog = {.kind = "backlog", .id = "audit_events", .name = "Audit trail",
+                                       .detail = health::describe(evidence)}});
+    }
+    overdue.insert(overdue.end(), late.begin(), late.end());
+    return overdue;
+}
+
 void RetentionStats::finalize() {
-    if (syncEventRetentionDays == 0 || syncEventMaxEntries == 0 ||
-        auditLogRetentionDays == 0 || cacheExpiryDays == 0) {
+    if (!retentionSettingsMissing(*this).empty()) {
         cleanupStatus = "unknown";
         return;
     }
-
-    const auto largeTrashBacklog = trashedFilesPastRetentionCount > 100 || trashedBytesPastRetention > 1024ull * 1024ull * 1024ull;
-    const auto largeSyncBacklog = syncEventsPastRetentionCount > std::max<std::uint64_t>(1000, syncEventMaxEntries / 10);
-    const auto largeAuditBacklog = auditLogEntriesPastRetentionCount > 1000;
-    const auto largeCacheBacklog = cacheEntriesExpired > 1000 || (cacheMaxSizeBytes > 0 && cacheBytesTotal > cacheMaxSizeBytes);
-    const auto veryOldAudit = oldestAuditLogAgeSeconds && *oldestAuditLogAgeSeconds > twiceDaysAsSeconds(auditLogRetentionDays);
-
-    if (largeTrashBacklog || largeSyncBacklog || largeAuditBacklog || largeCacheBacklog || veryOldAudit) {
-        cleanupStatus = "overdue";
-        return;
-    }
-
-    if (trashedFilesPastRetentionCount > 0 || syncEventsPastRetentionCount > 0 ||
-        auditLogEntriesPastRetentionCount > 0 || cacheEntriesExpired > 0 || cacheEvictionCandidates > 0) {
-        cleanupStatus = "warning";
-        return;
-    }
-
-    cleanupStatus = "healthy";
+    const auto concerns = retentionConcerns(*this);
+    cleanupStatus = concerns.empty() ? "healthy" : concerns.front().severity == "error" ? "overdue" : "warning";
 }
 
 void to_json(nlohmann::json& j, const RetentionStats& stats) {

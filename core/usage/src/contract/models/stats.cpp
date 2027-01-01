@@ -383,6 +383,8 @@ std::vector<WsModel> statsSystemModels() {
         "Runtime services, protocols, dependencies and the database pool (core/src/stats/model/SystemHealth.cpp "
         "to_json).",
         {str("overall_status").oneOf({"healthy", "degraded", "critical"}),
+         statsUint("uptime_seconds").opt().desc("Seconds since the server started, by a clock that setting the time doesn't "
+                                                "move: 93784 is a day, 2 hours, 3 minutes and 4 seconds."),
          object("runtime", "",
                 {boolean("all_running"), statsUint("service_count"),
                  objectArray("services", "", std::move(runtimeService))}),

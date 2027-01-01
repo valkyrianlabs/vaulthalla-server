@@ -1,7 +1,7 @@
 #include "usages.hpp"
 #include "ArgsGenerator.hpp"
 
-// `vh health [list] | ack | silence | unsilence` (design/health/findings.md): health findings and what operators said
+// `vh health [list] | events | ack | silence | unsilence` (design/health/findings.md): health findings and what operators said
 // about them. Handler: core/src/protocols/shell/commands/health.cpp (ops::health, the same checks as ws health.*:
 // admin.stats.view to read, admin.stats.manage to change). The three that change state are never offered to agents
 // (mcp::exclusions).
@@ -27,12 +27,35 @@ std::shared_ptr<CommandUsage> list(const std::weak_ptr<CommandUsage>& parent) {
     cmd->aliases = {"list", "ls", "show"};
     cmd->effect = CommandEffect::Read;
     cmd->description = "The health findings that are active now, each with its state (active, acknowledged, "
-                       "silenced), and the silences that are set. Needs admin.stats.view. Exit status: 0 when "
+                       "silenced), the numbers behind it, since when it is open and what to try, and the silences that are set. Needs admin.stats.view. Exit status: 0 when "
                        "nothing asks for a person, 1 when an unattended warning does, 2 when an unattended error does.";
     cmd->optional_flags = {jsonOut};
     cmd->examples = {{"vh health", "What needs attention now."},
                      {"vh health list --json", "The same as JSON."},
                      {"vh health >/dev/null || echo attention", "Use the exit status in scripts."}};
+    return cmd;
+}
+
+std::shared_ptr<CommandUsage> events(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = node(parent);
+    cmd->aliases = {"events", "history", "timeline"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description = "What happened on this server, newest first: Vaulthalla started or its version changed, a finding "
+                       "began, changed severity or ended, a sync failed, the configuration was changed. It shows what "
+                       "happened near a time, not what caused what. Needs admin.stats.view, and admin.audits.view for "
+                       "configuration changes.";
+    cmd->optional = {Optional::Single("since", "From this time: a time ago (30m, 24h, 7d), YYYY-MM-DD or \"YYYY-MM-DD HH:MM\" "
+                                      "(UTC), or Unix seconds", "since", "time", "24h")
+                         .withGen("time", contract::gen::pattern("24h")),
+                     Optional::Single("until", "Before this time, written the same way (default: now; at most 90 days after "
+                                      "--since)", "until", "time")
+                         .withGen("time", contract::gen::pattern("1h")),
+                     Optional::Single("limit", "How many events (1..500)", "limit", "n", "100")
+                         .withGen("n", contract::gen::pattern("20"))};
+    cmd->optional_flags = {jsonOut};
+    cmd->examples = {{"vh health events", "The last day."},
+                     {"vh health events --since 7d --limit 500", "The last week."},
+                     {"vh health events --since \"2026-12-30 14:00\" --until \"2026-12-30 16:00\"", "Around the time something broke."}};
     return cmd;
 }
 
@@ -93,7 +116,7 @@ std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& parent) {
     cmd->examples = {{"vh health", "What needs attention now."},
                      {"vh health --json", "The same as JSON."},
                      {"vh health silence system.retention.warning --for 7d", "Stop hearing about late cleanup for a week."}};
-    cmd->subcommands = {list(cmd->weak_from_this()), ack(cmd->weak_from_this()), silence(cmd->weak_from_this()),
+    cmd->subcommands = {list(cmd->weak_from_this()), events(cmd->weak_from_this()), ack(cmd->weak_from_this()), silence(cmd->weak_from_this()),
                         unsilence(cmd->weak_from_this())};
     return cmd;
 }

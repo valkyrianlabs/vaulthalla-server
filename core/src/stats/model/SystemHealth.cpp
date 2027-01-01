@@ -12,6 +12,7 @@
 #include "protocols/shell/Server.hpp"
 #include "runtime/Deps.hpp"
 #include "runtime/Manager.hpp"
+#include "runtime/Uptime.hpp"
 #include "storage/Manager.hpp"
 #include "db/query/vault/BucketCapability.hpp"
 #include "db/query/vault/LayoutMigration.hpp"
@@ -38,30 +39,20 @@ std::uint64_t unixTimestamp() {
     return static_cast<std::uint64_t>(std::chrono::system_clock::to_time_t(now));
 }
 
+std::array<std::pair<const char*, bool>, 9> dependencyChecks(const DependencyHealth& deps) {
+    return {{{"storage", deps.storageManager},
+             {"API keys", deps.apiKeyManager},
+             {"sign-in", deps.authManager},
+             {"sessions", deps.sessionManager},
+             {"secrets", deps.secretsManager},
+             {"sync", deps.syncController},
+             {"filesystem cache", deps.fsCache},
+             {"command line", deps.shellUsageManager},
+             {"preview cache", deps.httpCacheStats}}};
+}
+
 std::size_t countReadyDeps(const DependencyHealth& deps) {
-    const std::array<bool, 9> checks{
-        deps.storageManager,
-        deps.apiKeyManager,
-        deps.authManager,
-        deps.sessionManager,
-        deps.secretsManager,
-        deps.syncController,
-        deps.fsCache,
-        deps.shellUsageManager,
-        deps.httpCacheStats
-    };
-
-    return static_cast<std::size_t>(std::ranges::count(checks, true));
-}
-
-bool depsHealthy(const DependencyHealth& deps, const HealthSummary& summary) {
-    return summary.depsReady == summary.depsTotal && (deps.fuseSession || deps.fuseMount == "disabled");
-}
-
-bool protocolsHealthy(const ProtocolHealth& protocols, const S3GatewayHealth& s3Gateway) {
-    return (!protocols.websocketConfigured || protocols.websocketReady)
-        && (!protocols.httpPreviewConfigured || protocols.httpPreviewReady)
-        && (!s3Gateway.configured || s3Gateway.ready);
+    return static_cast<std::size_t>(std::ranges::count_if(dependencyChecks(deps), [](const auto& check) { return check.second; }));
 }
 
 std::pair<std::size_t, std::size_t> protocolReadySummary(const ProtocolHealth& protocols,
@@ -113,35 +104,177 @@ void probeDatabase(db::DBPool& pool, DatabaseHealth& out) {
     out.probeLatencyMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
 }
 
-SystemHealthStatus computeOverallStatus(const SystemHealth& health) {
-    if (health.runtime.services.empty())
-        return SystemHealthStatus::Critical;
-
-    if (!health.deps.storageManager && !health.deps.authManager && !health.deps.sessionManager)
-        return SystemHealthStatus::Critical;
-
-    // No pool, or a pool that cannot reach PostgreSQL: nothing that needs the database works.
-    if (!health.database || !health.database->reachable || health.database->consecutiveReconnectFailures > 0)
-        return SystemHealthStatus::Critical;
-
-    const bool ok = health.runtime.allRunning
-        && health.vaultsUnavailable.empty()
-        && health.vaultsRecoveryMaterialMissing.empty()
-        && health.vaultsManifestUnpublishable.empty()
-        && health.remoteAttachFailed.empty()
-        && health.remoteDetachFailed.empty()
-        && health.vaultsRemoteRestricted.empty()
-        && health.vaultsRemoteUnavailable.empty()
-        && !health.cloudAccountKey
-        && std::ranges::all_of(health.cloudStorage, [](const CloudStorageHealth& c) { return c.severity == "info"; })
-        && health.deps.secretsWarning.empty()
-        && health.database->brokenIdle == 0
-        && protocolsHealthy(health.protocols, health.s3Gateway)
-        && depsHealthy(health.deps, health.summary);
-
-    return ok ? SystemHealthStatus::Healthy : SystemHealthStatus::Degraded;
+std::string listedHealth(const std::vector<std::string>& parts) {
+    std::string out;
+    for (std::size_t i = 0; i < parts.size(); ++i) out += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
+    return out;
 }
 
+std::string vaultLabel(const unsigned int id, const std::string& name) {
+    return "vault " + std::to_string(id) + (name.empty() ? std::string{} : " ('" + name + "')");
+}
+
+SystemHealthStatus computeOverallStatus(const SystemHealth& health) {
+    const auto concerns = systemHealthConcerns(health);
+    if (concerns.empty()) return SystemHealthStatus::Healthy;
+    return std::ranges::contains(concerns, "error", &SystemHealthConcern::severity) ? SystemHealthStatus::Critical
+                                                                                    : SystemHealthStatus::Degraded;
+}
+
+}
+
+std::vector<SystemHealthConcern> systemHealthConcerns(const SystemHealth& health) {
+    using health::Subject;
+    std::vector<SystemHealthConcern> out;
+    const auto raise = [&out](std::string code, const bool critical, std::string message, health::Why why) {
+        out.push_back({.code = std::move(code), .severity = critical ? "error" : "warning", .message = std::move(message),
+                       .why = std::move(why)});
+    };
+
+    if (health.runtime.services.empty()) {
+        raise("system.health.services", true, "No background service is registered.",
+              {.evidence = {health::notSo("system.services", "Background services registered")}});
+    } else if (!health.runtime.allRunning) {
+        std::vector<std::string> names;
+        std::vector<Subject> subjects;
+        for (const auto& s : health.runtime.services) {
+            if (s.running) continue;
+            names.push_back(s.entryName);
+            subjects.push_back({.kind = "service", .id = s.entryName, .reason = s.interrupted ? "stopping" : "stopped"});
+        }
+        raise("system.health.services", false,
+              names.empty() ? "A background service is not running."
+                            : (names.size() == 1 ? "A background service is not running: " : "Background services are not running: ") +
+                                  listedHealth(names) + ".",
+              {.evidence = {{.rule = "system.services", .label = "Background services running",
+                             .value = static_cast<double>(health.runtime.services.size() - names.size()), .comparison = "lt",
+                             .threshold = static_cast<double>(health.runtime.services.size())}},
+               .subjects = std::move(subjects)});
+    }
+
+    {
+        std::vector<std::string> names;
+        std::vector<Subject> subjects;
+        for (const auto& [name, ready] : dependencyChecks(health.deps)) {
+            if (ready) continue;
+            names.emplace_back(name);
+            subjects.push_back({.kind = "component", .id = name, .reason = "not_started"});
+        }
+        const bool critical = !health.deps.storageManager && !health.deps.authManager && !health.deps.sessionManager;
+        if (!names.empty())
+            raise("system.health.components", critical, "Parts of the server did not start: " + listedHealth(names) + ".",
+                  {.evidence = {health::anyOf("system.components", "Parts not started", names.size())}, .subjects = std::move(subjects)});
+    }
+
+    // No pool, or a pool that cannot reach PostgreSQL: nothing that needs the database works.
+    if (!health.database) {
+        raise("system.health.database", true, "The server has no database connection.",
+              {.evidence = {health::notSo("system.database.reachable", "Database reachable")}});
+    } else if (const auto& db = *health.database; !db.reachable || db.consecutiveReconnectFailures > 0) {
+        std::vector<health::Evidence> evidence;
+        if (!db.reachable) evidence.push_back(health::notSo("system.database.reachable", "Database reachable"));
+        if (db.consecutiveReconnectFailures > 0)
+            evidence.push_back(health::anyOf("system.database.reconnects", "Failed reconnects in a row", db.consecutiveReconnectFailures));
+        raise("system.health.database", true,
+              !db.reachable ? "The server can't reach its database" + (db.probeError.empty() ? std::string(".") : ": " + db.probeError)
+                            : std::to_string(db.consecutiveReconnectFailures) + " reconnects to the database failed in a row.",
+              {.evidence = std::move(evidence)});
+    } else if (db.brokenIdle > 0) {
+        raise("system.health.database", false,
+              std::to_string(db.brokenIdle) + " database connection(s) were lost and are not replaced yet.",
+              {.evidence = {health::anyOf("system.database.broken", "Lost database connections", db.brokenIdle)}});
+    }
+
+    {
+        std::vector<std::string> names;
+        std::vector<Subject> subjects;
+        const auto check = [&](const char* id, const char* name, const bool configured, const bool ready) {
+            if (!configured || ready) return;
+            names.emplace_back(name);
+            subjects.push_back({.kind = "listener", .id = id, .name = name, .reason = "not_ready"});
+        };
+        check("websocket", "the console's connection (WebSocket)", health.protocols.websocketConfigured, health.protocols.websocketReady);
+        check("http_preview", "previews and downloads (HTTP)", health.protocols.httpPreviewConfigured, health.protocols.httpPreviewReady);
+        check("s3_gateway", "the S3 gateway", health.s3Gateway.configured, health.s3Gateway.ready);
+        if (!names.empty())
+            raise("system.health.listeners", false, "Not ready for connections: " + listedHealth(names) + ".",
+                  {.evidence = {health::anyOf("system.listeners", "Listeners not ready", names.size())}, .subjects = std::move(subjects)});
+    }
+
+    if (!health.deps.fuseSession && health.deps.fuseMount != "disabled")
+        raise("system.health.fuse_missing", false,
+              "The filesystem is not mounted" + (health.deps.mountDetail.empty() ? std::string(".") : ": " + health.deps.mountDetail),
+              {.evidence = {health::notSo("system.fuse.session", "Filesystem mounted")},
+               .subjects = {{.kind = "mount", .id = "fuse",
+                             .reason = health.deps.mountState.empty() ? std::nullopt : std::optional(health.deps.mountState)}}});
+
+    // One finding for all vaults with the problem, each vault with its own reason.
+    const auto vaults = [&raise](const char* code, const char* rule, const char* label, const auto& list, const std::string& problem,
+                                 const auto& subjectOf) {
+        if (list.empty()) return;
+        std::vector<std::string> names;
+        std::vector<Subject> subjects;
+        for (const auto& v : list) {
+            names.push_back(vaultLabel(v.vaultId, v.vaultName));
+            subjects.push_back(subjectOf(v));
+        }
+        raise(code, false, problem + ": " + listedHealth(names) + ".",
+              {.evidence = {health::anyOf(rule, label, list.size())}, .subjects = std::move(subjects)});
+    };
+    const auto text = [](const std::string& value) { return value.empty() ? std::nullopt : std::optional<std::string>(value); };
+    const auto detailed = [&text](const auto& v) { return health::vaultSubject(v.vaultId, std::nullopt, text(v.detail), v.vaultName); };
+    const auto reasoned = [&text](const auto& v) { return health::vaultSubject(v.vaultId, text(v.reason), text(v.detail), v.vaultName); };
+    const auto remote = [&text](const VaultRemoteAccessHealth& v) {
+        auto subject = health::vaultSubject(v.vaultId, v.paused ? "paused" : "access", text(v.reason), v.vaultName);
+        if (!v.remote.empty()) subject.detail = "remote " + v.remote + (v.reason.empty() ? std::string{} : ": " + v.reason);
+        if (v.since > 0) subject.at = static_cast<std::uint64_t>(v.since);
+        return subject;
+    };
+    vaults("system.health.vaults_unavailable", "system.vaults.unavailable", "Vaults that can't be opened", health.vaultsUnavailable,
+           "Can't be opened on this server", reasoned);
+    vaults("system.health.recovery_material", "system.vaults.recovery_material", "Vaults that depend on this server alone",
+           health.vaultsRecoveryMaterialMissing, "Can't be recovered if this server is lost, as no key was saved elsewhere", detailed);
+    vaults("system.health.manifest_unpublishable", "system.vaults.manifest", "Vaults whose index can't be published",
+           health.vaultsManifestUnpublishable, "The bucket can't take the vault's encrypted index safely, so syncing waits", reasoned);
+    vaults("system.health.remote_attach_failed", "system.vaults.attach", "Failed moves into a bucket", health.remoteAttachFailed,
+           "Moving into a bucket failed; the files are still here", detailed);
+    vaults("system.health.remote_detach_failed", "system.vaults.detach", "Failed moves out of a bucket", health.remoteDetachFailed,
+           "Moving out of the bucket failed; it still syncs as before", detailed);
+    vaults("system.health.remote_read_only", "system.vaults.remote_read_only", "Buckets that are read only",
+           health.vaultsRemoteRestricted, "The bucket is read only, and changes wait", remote);
+    vaults("system.health.remote_unavailable", "system.vaults.remote_unavailable", "Buckets that aren't used",
+           health.vaultsRemoteUnavailable, "The bucket isn't used, as it is paused or its access is off", remote);
+
+    if (health.cloudAccountKey)
+        raise("system.health.account_key", false,
+              health.cloudAccountKey->detail.empty() ? "The linked account's recovery key needs a decision."
+                                                     : health.cloudAccountKey->detail,
+              {.evidence = {health::notSo("system.account_key", "Account recovery key confirmed")},
+               .subjects = {{.kind = "account_key", .reason = health.cloudAccountKey->issue}}});
+
+    {
+        std::vector<Subject> subjects;
+        std::string message;
+        for (const auto& c : health.cloudStorage) {
+            if (c.severity == "info") continue;
+            message += (message.empty() ? "" : " ") + c.detail;
+            if (!c.detail.empty() && !c.detail.ends_with('.')) message += ".";
+            if (c.vault_id) subjects.push_back(health::vaultSubject(*c.vault_id, c.code, text(c.detail)));
+            else subjects.push_back({.kind = "managed_storage", .reason = c.code, .detail = text(c.detail)});
+        }
+        if (!subjects.empty()) {
+            const auto count = subjects.size();
+            raise("system.health.managed_storage", false, message.empty() ? "Managed storage needs attention." : message,
+                  {.evidence = {health::anyOf("system.managed_storage", "Managed storage problems", count)},
+                   .subjects = std::move(subjects)});
+        }
+    }
+
+    if (!health.deps.secretsWarning.empty())
+        raise("system.health.sealed_secrets", false, health.deps.secretsWarning,
+              {.evidence = {health::notSo("system.sealed_secrets", "Sealed secrets match the policy and are backed up")},
+               .subjects = {{.kind = "sealing_policy", .id = health.deps.secretsPolicy}}});
+    return out;
 }
 
 bool SystemHealth::healthy() const noexcept {
@@ -246,6 +379,13 @@ SystemHealth SystemHealth::snapshot() {
             out.vaultsUnavailable.push_back({.vaultId = v.vault_id, .vaultName = v.vault_name, .reason = v.reason,
                                              .detail = v.detail});
 
+    const auto unknown = [&out](const char* code) { out.unchecked.emplace_back(code); };
+    if (!out.database || !out.database->reachable)
+        for (const auto* code : {"system.health.recovery_material", "system.health.manifest_unpublishable",
+                                 "system.health.remote_attach_failed", "system.health.remote_detach_failed",
+                                 "system.health.remote_read_only", "system.health.remote_unavailable",
+                                 "system.health.account_key", "system.health.managed_storage"})
+            unknown(code);
     if (out.database && out.database->reachable) {
         try {
             for (const auto& v : db::query::vault::Vault::listLiveVaults()) {
@@ -256,6 +396,7 @@ SystemHealth SystemHealth::snapshot() {
                                                                  .detail = m.detail});
             }
         } catch (const std::exception& e) {
+            unknown("system.health.recovery_material");
             log::Registry::vaulthalla()->warn("[SystemHealth] recovery material check failed: {}", e.what());
         }
         try {
@@ -263,6 +404,7 @@ SystemHealth SystemHealth::snapshot() {
                 out.vaultsManifestUnpublishable.push_back({.vaultId = v.vault_id, .vaultName = v.vault_name,
                                                            .reason = v.reason, .detail = v.detail});
         } catch (const std::exception& e) {
+            unknown("system.health.manifest_unpublishable");
             log::Registry::vaulthalla()->warn("[SystemHealth] bucket capability check failed: {}", e.what());
         }
         try {
@@ -282,6 +424,7 @@ SystemHealth SystemHealth::snapshot() {
                 out.remoteAttachFailed.push_back({.vaultId = f.vault_id, .vaultName = f.vault_name, .detail = f.detail});
             out.remoteAttachesUnfinished.assign(attaches.unfinished.begin(), attaches.unfinished.end());
         } catch (const std::exception& e) {
+            unknown("system.health.remote_attach_failed");
             log::Registry::vaulthalla()->warn("[SystemHealth] remote attach check failed: {}", e.what());
         }
         try {
@@ -290,6 +433,7 @@ SystemHealth SystemHealth::snapshot() {
                 out.remoteDetachFailed.push_back({.vaultId = f.vault_id, .vaultName = f.vault_name, .detail = f.detail});
             out.remoteDetachesUnfinished.assign(detaches.unfinished.begin(), detaches.unfinished.end());
         } catch (const std::exception& e) {
+            unknown("system.health.remote_detach_failed");
             log::Registry::vaulthalla()->warn("[SystemHealth] remote detach check failed: {}", e.what());
         }
         try {
@@ -303,12 +447,15 @@ SystemHealth SystemHealth::snapshot() {
                                                                     : out.vaultsRemoteRestricted).push_back(h);
             }
         } catch (const std::exception& e) {
+            unknown("system.health.remote_read_only");
+            unknown("system.health.remote_unavailable");
             log::Registry::vaulthalla()->warn("[SystemHealth] remote access check failed: {}", e.what());
         }
         try {
             if (const auto issue = ops::cloud_keys::health())
                 out.cloudAccountKey = CloudAccountKeyHealth{.issue = issue->code, .detail = issue->detail};
         } catch (const std::exception& e) {
+            unknown("system.health.account_key");
             log::Registry::vaulthalla()->warn("[SystemHealth] account recovery key check failed: {}", e.what());
         }
         try {
@@ -316,6 +463,7 @@ SystemHealth SystemHealth::snapshot() {
                 out.cloudStorage.push_back(
                     {.code = issue.code, .severity = issue.severity, .vault_id = issue.vault_id, .detail = issue.detail});
         } catch (const std::exception& e) {
+            unknown("system.health.managed_storage");
             log::Registry::vaulthalla()->warn("[SystemHealth] managed storage check failed: {}", e.what());
         }
     }
@@ -340,9 +488,11 @@ SystemHealth SystemHealth::snapshot() {
         out.deps.secretsPcrBound = sealing.bound;
         if (sealing.warning) out.deps.secretsWarning = *sealing.warning;
     } catch (const std::exception& e) {
+        unknown("system.health.sealed_secrets");
         log::Registry::vaulthalla()->warn("[SystemHealth] sealing policy check failed: {}", e.what());
     }
 
+    out.uptimeSeconds = runtime::uptimeSeconds();
     out.overallStatus = computeOverallStatus(out);
     return out;
 }
@@ -536,6 +686,7 @@ void to_json(nlohmann::json& j, const LegacyContentHealth& health) {
 void to_json(nlohmann::json& j, const SystemHealth& health) {
     j = nlohmann::json{
         {"overall_status", to_string(health.overallStatus)},
+        {"uptime_seconds", health.uptimeSeconds},
         {"runtime", health.runtime},
         {"protocols", health.protocols},
         {"s3_gateway", health.s3Gateway},

@@ -105,6 +105,11 @@ std::vector<Capability> capabilities() {
          .since = "1.17.0",
          .description = "An entry keeps its id across rename and move (ws, FUSE), children of a moved folder "
                         "included."},
+        {.name = "health.evidence",
+         .since = "1.46.0",
+         .description = "Each health finding says why: evidence (the numbers and limits that raised it), subjects (which "
+                        "vaults, pools or services), opened_at, opened_count_7d, an explanation and remedies of kind shell; "
+                        "and health.events.list answers what happened in a range of time (design/health/findings.md §2a-2d)."},
         {.name = "health.findings",
          .since = "1.28.0",
          .description = "Health findings carry a state operators set (health.findings.list; health.finding."

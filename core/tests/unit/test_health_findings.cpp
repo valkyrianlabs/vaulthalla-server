@@ -7,6 +7,7 @@
 #include "Mcp.hpp"
 #include "audit/Trail.hpp"
 #include "db/Transactions.hpp"
+#include "db/query/health/FindingEvent.hpp"
 #include "db/query/health/FindingState.hpp"
 #include "health/Catalog.hpp"
 #include "health/Findings.hpp"
@@ -21,6 +22,8 @@
 #include "protocols/ws/handler/Stats.hpp"
 #include "rbac/role/Admin.hpp"
 #include "seed/include/SqlDeployer.hpp"
+#include "usage/include/UsageManager.hpp"
+#include "CommandUsage.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -85,6 +88,15 @@ TEST(HealthCatalog, CoversEveryCodeTheCardsRaise) {
     for (auto it = std::sregex_iterator(body.begin(), body.end(), call); it != std::sregex_iterator(); ++it)
         raisedCodes.insert((*it)[1].str());
     ASSERT_GE(raisedCodes.size(), 27u);
+    // The system health card raises one per failed check, under the code systemHealthConcerns gives it.
+    std::ifstream checks(source.parent_path() / "SystemHealth.cpp");
+    ASSERT_TRUE(checks);
+    std::stringstream checksText;
+    checksText << checks.rdbuf();
+    const auto checksBody = checksText.str();
+    const std::regex checkCode(R"re("(system\.health\.[a-z_]+)")re");
+    for (auto it = std::sregex_iterator(checksBody.begin(), checksBody.end(), checkCode); it != std::sregex_iterator(); ++it)
+        raisedCodes.insert((*it)[1].str());
     // Every card can fail to be built (addUnexplainedFinding), whatever else it raises.
     const std::regex descriptor(R"re(\{"(system\.[a-z_]+)", ")re");
     std::size_t cards = 0;
@@ -103,7 +115,7 @@ TEST(HealthCatalog, CoversEveryCodeTheCardsRaise) {
             EXPECT_TRUE(cls.notifies) << cls.code;
         }
         for (const auto& remedy : cls.remedies) {
-            EXPECT_TRUE(remedy.kind == "open" || remedy.kind == "command") << cls.code;
+            EXPECT_TRUE(remedy.kind == "open" || remedy.kind == "command" || remedy.kind == "shell") << cls.code;
             if (remedy.kind == "open") {
                 EXPECT_TRUE(remedy.href && remedy.href->starts_with("/")) << cls.code;
             }
@@ -115,8 +127,58 @@ TEST(HealthCatalog, CoversEveryCodeTheCardsRaise) {
     for (const auto& code : raisedCodes) EXPECT_TRUE(known.contains(code)) << code << " is raised but not in the catalog";
     for (const auto& code : known) EXPECT_TRUE(raisedCodes.contains(code)) << code << " is in the catalog but never raised";
 
+    EXPECT_EQ(health::findClass("system.health.unhealthy"), nullptr) << "a class per check instead";
     EXPECT_EQ(health::findClass("system.operations.active_work"), nullptr) << "normal work, raised by every upload";
     EXPECT_EQ(health::findClass("system.nothing"), nullptr);
+}
+
+// A class without an explanation doesn't ship, and every `vh` line it shows is a command there is.
+TEST(HealthCatalog, EveryClassSaysWhatItMeansAndWhatToTry) {
+    const protocols::shell::UsageManager usage;
+    const auto isCommand = [&](const std::string& line) {
+        std::istringstream words(line);
+        std::string word;
+        words >> word;  // vh
+        words >> word;
+        if (!usage.bookFor(word)) return false;
+        auto at = usage.resolve(word);
+        while (!at->subcommands.empty() && words >> word) {
+            while (!word.empty() && std::string_view(".,;:").contains(word.back())) word.pop_back();
+            const auto next = std::ranges::find_if(at->subcommands, [&](const auto& c) { return std::ranges::contains(c->aliases, word); });
+            if (next == at->subcommands.end()) return false;
+            at = *next;
+        }
+        return true;
+    };
+    const std::regex vhLine(R"re(\bvh [a-z].*)re");
+    for (const auto& cls : health::catalog()) {
+        EXPECT_GE(cls.explanation.meaning.size(), 30u) << cls.code;
+        EXPECT_FALSE(cls.explanation.causes.empty()) << cls.code;
+        EXPECT_FALSE(cls.explanation.tries.empty()) << cls.code;
+        std::set<std::string> ids;
+        std::vector<std::string> texts = cls.explanation.tries;
+        for (const auto& remedy : cls.remedies) {
+            EXPECT_TRUE(ids.insert(remedy.id).second) << cls.code << " has two remedies " << remedy.id;
+            EXPECT_EQ(remedy.kind == "shell", remedy.shell.has_value()) << cls.code;
+            if (remedy.shell) texts.push_back(*remedy.shell);
+        }
+        for (const auto& text : texts) {
+            std::smatch found;
+            if (std::regex_search(text, found, vhLine)) {
+                EXPECT_TRUE(isCommand(found.str())) << cls.code << ": " << found.str();
+            }
+        }
+    }
+
+    const auto* cls = health::findClass("system.storage.sync_failing");
+    ASSERT_TRUE(cls);
+    const auto line = [&](const std::vector<health::Subject>& subjects) {
+        for (const auto& r : health::remediesFor(*cls, subjects))
+            if (r.id == "sync") return r.shell.value_or("");
+        return std::string("none");
+    };
+    EXPECT_EQ(line({health::vaultSubject(9)}), "vh vault sync info 9");
+    EXPECT_EQ(line({health::vaultSubject(9), health::vaultSubject(10)}), "vh vault sync info <vault>") << "which one is theirs to say";
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -184,6 +246,14 @@ TEST(HealthFindingRules, TheDigestChangesWithWhatAClientWouldShow) {
     auto c = a;
     c.silences.push_back(mark("z.other", "silenced", "warning"));
     EXPECT_NE(health::digest(a), health::digest(c));
+    // Another vault is news; another figure of the same one isn't.
+    auto d = a;
+    d.findings.front().raised.why.subjects = {health::vaultSubject(9, "low_space", "8 MB free")};
+    EXPECT_NE(health::digest(a), health::digest(d));
+    auto e = d;
+    e.findings.front().raised.why.subjects.front().detail = "7 MB free";
+    e.findings.front().raised.why.evidence = {health::anyOf("a", "A", 3)};
+    EXPECT_EQ(health::digest(d), health::digest(e));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -198,6 +268,7 @@ TEST(HealthFindingAgents, AScopedDeviceMayReadAndNeverChange) {
         EXPECT_TRUE(Router::isScopedDeviceForbidden(cmd)) << cmd;
         EXPECT_FALSE(Router::scopedDeviceMayRun(cmd, "destructive")) << cmd;
     }
+    EXPECT_FALSE(Router::isScopedDeviceForbidden("health.events.list"));
     EXPECT_FALSE(Router::isScopedDeviceForbidden("health.findings.list"));
     EXPECT_TRUE(Router::scopedDeviceMayRun("health.findings.list", "read"));
 }
@@ -350,6 +421,18 @@ TEST_F(HealthFindingsDb, MarksOfTheRemovedActiveWorkClassGoWithTheUpgrade) {
     EXPECT_EQ(silences[0].at("class"), "system.retention.warning");
 }
 
+// The one class for the whole system became one per check (migration 224): nobody said which of them a mark meant.
+TEST_F(HealthFindingsDb, MarksOfTheSplitUnhealthyClassGoWithTheUpgrade) {
+    using db::query::health::FindingState;
+    FindingState::put(mark("system.health.unhealthy", "silenced", "error"));
+    FindingState::put(mark("system.health.fuse_missing", "silenced", "warning"));
+    const auto sql = db::seed::readFileToString(std::filesystem::path(VH_PSQL_TEST_SCHEMAS_PATH) / "224_health_finding_history.sql");
+    for (int run = 0; run < 2; ++run) db::Transactions::exec("test::migration224", [&](pqxx::work& txn) { txn.exec(sql); });
+    const auto silences = ops::health::list(superUser).at("silences");
+    ASSERT_EQ(silences.size(), 1u);
+    EXPECT_EQ(silences[0].at("class"), "system.health.fuse_missing");
+}
+
 // Seeing the dashboard is not enough to change what every operator is told.
 TEST_F(HealthFindingsDb, ViewingIsNotManaging) {
     ASSERT_TRUE(viewer->statsPerms().canView());
@@ -452,12 +535,28 @@ protected:
     Clock::time_point t0{};
 };
 
-TEST_F(HealthPushDb, NoSubscriberNoEvaluation) {
+// Without anybody watching, the findings are evaluated each minute for their history, and nobody is told.
+TEST_F(HealthPushDb, WithoutASubscriberOnlyTheHistoryGoesOn) {
     notifier->tick(at(0));
     notifier->stateChanged();
+    notifier->tick(at(59));
+    EXPECT_EQ(notifier->evaluations(), 0u) << "not while the server starts, and an acknowledgement has nobody to be told to";
+    active = {raised("system.retention.overdue", "error")};
     notifier->tick(at(60));
+    notifier->tick(at(61));
+    EXPECT_EQ(notifier->evaluations(), 1u);
+    const auto newest = [] {
+        const auto events = db::query::health::FindingEvent::between(0, 4'000'000'000, 1);
+        return events.empty() ? std::string("none") : events.front().kind + " " + events.front().cls;
+    };
+    EXPECT_EQ(newest(), "opened system.retention.overdue");
+    active.clear();
     notifier->tick(at(120));
-    EXPECT_EQ(notifier->evaluations(), 0u);
+    EXPECT_EQ(newest(), "cleared system.retention.overdue");
+    EXPECT_TRUE(delivered.empty());
+}
+
+TEST_F(HealthPushDb, SubscribingAndLeaving) {
 
     const auto admin = sessionFor(superUser);
     const auto revision = notifier->subscribe(admin);
@@ -471,8 +570,8 @@ TEST_F(HealthPushDb, NoSubscriberNoEvaluation) {
     notifier->unsubscribe(admin);
     EXPECT_FALSE(notifier->subscribed(*admin));
     active.push_back(raised("system.retention.overdue", "error"));
-    notifier->tick(at(200));
-    EXPECT_EQ(notifier->evaluations(), 1u);
+    notifier->tick(at(20));
+    EXPECT_EQ(notifier->evaluations(), 1u) << "no longer every 15 seconds";
     EXPECT_TRUE(delivered.empty());
 
     // The ws commands are the same notifier's (the process's), refused without admin.stats.view.
@@ -501,9 +600,11 @@ TEST_F(HealthPushDb, ADigestChangePushesOnce) {
 
     active.push_back(raised("system.retention.overdue", "error"));
     notifier->tick(at(40));
-    const auto events = take(admin);
+    auto events = take(admin);
     ASSERT_EQ(events.size(), 1u);
     EXPECT_EQ(events[0].at("command"), "health.changed");
+    ASSERT_TRUE(events[0].at("data").at("uptime_seconds").is_number_unsigned());
+    events[0]["data"].erase("uptime_seconds");
     EXPECT_FALSE(events[0].contains("requestId"));
     EXPECT_EQ(events[0].at("data"), (json{{"revision", r0 + 1},
                                           {"overall_status", "error"},

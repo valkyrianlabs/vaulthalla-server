@@ -16,14 +16,18 @@
 
 // ws push for health findings (design/health/findings.md §6): health.subscribe / unsubscribe and the unsolicited
 //   {"command": "health.changed", "data": {"revision": R, "overall_status": …, "error_count": …, "warning_count": …,
-//                                          "unattended_error_count": …, "unattended_warning_count": …}}
+//                                          "unattended_error_count": …, "unattended_warning_count": …,
+//                                          "uptime_seconds": …}}
 // a subscribed session gets whenever the findings or their state change. The event carries no findings: the client
 // calls health.findings.list.
 //  - Who: a signed-in web or paired device session whose user has admin.stats.view, re-checked every
 //    kRevalidateInterval; a session that lost it gets one last {"revision": R, "subscribed": false}.
 //  - When: while any session is subscribed, the service evaluates health::snapshot() every kEvaluateInterval on its
-//    own thread and compares health::digest; no subscriber, no evaluation. An acknowledge, silence or unsilence
-//    (health::stateChanged) makes the next pass, within kWakeInterval, evaluate at once.
+//    own thread and compares health::digest. An acknowledge, silence or unsilence (health::stateChanged) makes the
+//    next pass, within kWakeInterval, evaluate at once. Without a subscriber it still evaluates every
+//    kBackgroundInterval, for the history of findings (health/History.hpp), and tells nobody.
+//  - It also records the server's start (health::history::recordServerStart), and stops the history while the
+//    services go down: one that stopped is no finding then.
 //  - Backpressure: one pending event per session, the newest wins (it is built when it goes out), held while the
 //    session has kMaxQueuedFrames or more frames waiting to be written. Nothing here waits on a socket.
 namespace vh::protocols::ws {
@@ -33,6 +37,7 @@ public:
     using Clock = std::chrono::steady_clock;
 
     static constexpr std::chrono::seconds kEvaluateInterval{15};
+    static constexpr std::chrono::seconds kBackgroundInterval{60};
     static constexpr std::chrono::seconds kRevalidateInterval{30};
     static constexpr std::chrono::milliseconds kWakeInterval{250};
     static constexpr std::size_t kMaxQueuedFrames = 64;
@@ -53,7 +58,7 @@ public:
     [[nodiscard]] bool subscribed(const Session& session) const;
     [[nodiscard]] std::size_t sessionCount() const;
     [[nodiscard]] std::uint64_t revision() const;
-    // How many times the findings were evaluated (tests: no subscriber, no evaluation).
+    // How many times the findings were evaluated (tests).
     [[nodiscard]] std::uint64_t evaluations() const noexcept { return evaluations_.load(std::memory_order_acquire); }
 
     // An operator changed a finding's state: the next pass evaluates whatever the time.
@@ -70,8 +75,11 @@ public:
     // Drops every subscription and the last digest (test resets).
     void reset();
 
+    void start() override;
+
 protected:
     void runLoop() override;
+    void onStop() override;
 
 private:
     struct Subscription {
@@ -102,6 +110,7 @@ private:
     Summary summary_{};
     Delivery delivery_{};
     Clock::time_point nextEvaluate_{};
+    Clock::time_point nextBackground_{};
     Clock::time_point nextRevalidate_{};
     std::atomic<bool> dirty_{false};
     std::atomic<std::uint64_t> evaluations_{0};

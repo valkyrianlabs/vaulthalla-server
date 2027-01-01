@@ -78,6 +78,23 @@ Page list(const Actor& actor, const Filter& filter, const std::size_t limit) {
     return page;
 }
 
+std::vector<vh::audit::Record> configChanges(const Actor& actor, const uint64_t sinceUs, const uint64_t untilUs, const std::size_t limit) {
+    requireView(actor);
+    // What decides how the server works: settings, buckets and links. Not who did what with files, accounts or keys.
+    static const std::vector<std::string> kActions{
+        "config", "ops.config",
+        "auth.mfa.policy.change", "aws.authority.", "bucket.adopt", "bucket.create", "cloud.link", "cloud.recovery.enroll",
+        "cloud.recovery.unenroll", "cloud.relay.disable", "cloud.relay.enable", "cloud.storage.rotate", "cloud.storage.switch",
+        "cloud.unlink", "connector.disable", "connector.enable", "connector.policy.change", "email.settings.change", "fs.store.set",
+        "health.finding.", "lifecycle.set", "mirror.accept", "mirror.accept_all.set", "mirror.detach", "mirror.keep_removed.set",
+        "mirror.mirror_all.set", "mirror.switch", "mirror.takeover", "mirror.versions.set", "peer.link", "peer.policy.set",
+        "peer.proxy.set", "peer.unlink", "recovery.history.off", "recovery.multipart_cleanup.set", "recovery.retention.set",
+        "recovery.versioning.", "s3.upstream_profile.", "setup.guide.change", "trash.server.set", "vault.identity.set",
+        "vault.layout.cutover", "vault.local_limit.set", "vault.remote.", "vault.sync.hybrid.convert"};
+    recordAccess(actor, "audit.view", "viewed the configuration changes in the audit trail", nlohmann::json::object());
+    return db::query::audit::Trail::ofActions(kActions, sinceUs, untilUs, limit);
+}
+
 Verification verify(const Actor& actor) {
     requireView(actor);
     Verification out;
