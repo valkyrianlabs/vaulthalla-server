@@ -67,7 +67,7 @@ export const ServicePanel = ({
           <>
             The gateway is off. Turn it on with{' '}
             <code className="text-fg-muted font-mono text-xs">s3_gateway.enabled</code> in{' '}
-            <Link href="/settings#s3_gateway" className="text-accent-text hover:underline">
+            <Link href="/settings/connections#s3_gateway" className="text-accent-text hover:underline">
               Settings
             </Link>
             .

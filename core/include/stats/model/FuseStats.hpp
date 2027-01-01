@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -65,6 +66,11 @@ struct FuseErrnoStatsSnapshot {
     std::uint64_t alertableCount = 0;
 };
 
+// An error rate over fewer operations than this says nothing: one failed open of three is not a third of the work failing.
+inline constexpr std::uint64_t kFuseErrorRateMinOps = 100;
+inline constexpr double kFuseErrorRateWarning = 0.02;
+inline constexpr double kFuseErrorRateError = 0.10;
+
 struct FuseStatsSnapshot {
     std::uint64_t totalOps = 0;
     std::uint64_t totalSuccesses = 0;
@@ -74,6 +80,11 @@ struct FuseStatsSnapshot {
     double errorRate = 0.0;
     double expectedErrorRate = 0.0;
     double alertableErrorRate = 0.0;
+    // The last 60 minutes; everything else here counts since the daemon started. The rate is unset below
+    // kFuseErrorRateMinOps, and is the one health is judged by (fuseErrorSeverity).
+    std::uint64_t ops60m = 0;
+    std::uint64_t alertableErrors60m = 0;
+    std::optional<double> alertableErrorRate60m;
     std::uint64_t readBytes = 0;
     std::uint64_t writeBytes = 0;
     std::uint64_t openHandlesCurrent = 0;
@@ -85,9 +96,15 @@ struct FuseStatsSnapshot {
     std::uint64_t checkedAt = 0;
 };
 
+// "error", "warning" or "healthy": the rule behind system.fuse.error_rate_high and .error_rate_elevated, and the tones
+// of the card's error metrics.
+[[nodiscard]] std::string fuseErrorSeverity(const FuseStatsSnapshot& stats);
+
 class FuseStats {
 public:
-    FuseStats() noexcept;
+    using Clock = std::chrono::steady_clock::time_point (*)();
+
+    explicit FuseStats(Clock clock = &std::chrono::steady_clock::now) noexcept;
 
     void record_success(
         FuseOperation op,
@@ -118,12 +135,25 @@ private:
         PaddedAtomic<std::uint64_t> maxUs;
     };
 
+    // One minute of operations. A slot is reused an hour later: whoever records first in the new minute takes it over.
+    struct alignas(64) MinuteCounters {
+        std::atomic<std::int64_t> minute{-1};
+        std::atomic<std::uint64_t> ops{0};
+        std::atomic<std::uint64_t> alertableErrors{0};
+    };
+
     static constexpr int kErrnoBucketCount = 4096;
+    static constexpr std::int64_t kWindowMinutes = 60;
 
     [[nodiscard]] static std::size_t opIndex(FuseOperation op) noexcept;
     [[nodiscard]] static double ratio(std::uint64_t numerator, std::uint64_t denominator) noexcept;
     [[nodiscard]] static bool isExpectedError(FuseOperation op, int errnum) noexcept;
+    [[nodiscard]] std::int64_t currentMinute() const noexcept;
+    void recordMinute(bool alertable) noexcept;
 
+    Clock clock_;
+    // The minute under way and the 60 before it.
+    std::array<MinuteCounters, static_cast<std::size_t>(kWindowMinutes) + 1> minutes_{};
     std::array<OpCounters, static_cast<std::size_t>(FuseOperation::Count)> ops_{};
     std::array<std::atomic<std::uint64_t>, kErrnoBucketCount> errnoCounts_{};
     std::array<std::atomic<std::uint64_t>, kErrnoBucketCount> alertableErrnoCounts_{};

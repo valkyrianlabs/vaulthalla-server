@@ -1,5 +1,6 @@
 #include "stats/model/DbStats.hpp"
 
+#include <algorithm>
 #include <nlohmann/json.hpp>
 
 namespace vh::stats::model {
@@ -11,6 +12,34 @@ nlohmann::json nullableDbValue(const std::optional<T>& value) {
     return value ? nlohmann::json(*value) : nlohmann::json(nullptr);
 }
 
+}
+
+std::vector<DbConcern> dbConcerns(const DbStats& stats) {
+    std::vector<DbConcern> out;
+    if (!stats.connected) return out;
+
+    if (stats.connectionsMax && *stats.connectionsMax > 0) {
+        const auto ratio = static_cast<double>(stats.connectionsTotal) / static_cast<double>(*stats.connectionsMax);
+        if (ratio >= 0.80)
+            out.push_back({.metricKey = "connections", .severity = ratio >= 0.95 ? "error" : "warning",
+                           .message = std::to_string(stats.connectionsTotal) + " of " + std::to_string(*stats.connectionsMax) +
+                                      " database connections are in use."});
+    }
+    if (const auto age = stats.oldestTransactionAgeSeconds; age && *age >= kDbOldestTransactionWarningSeconds)
+        out.push_back({.metricKey = "oldest_tx",
+                       .severity = *age >= kDbOldestTransactionCriticalSeconds ? "error" : "warning",
+                       .message = "A database transaction has been open for " + std::to_string(*age / 3600) + " hour(s)."});
+    if (const auto deadlocks = stats.deadlocks24h.value_or(0); deadlocks > 0)
+        out.push_back({.metricKey = "deadlocks", .severity = "warning",
+                       .message = std::to_string(deadlocks) + " database deadlock(s) in the last 24 hours."});
+    return out;
+}
+
+std::string dbStatus(const DbStats& stats) {
+    if (!stats.connected) return "critical";
+    const auto concerns = dbConcerns(stats);
+    if (std::ranges::any_of(concerns, [](const DbConcern& c) { return c.severity == "error"; })) return "critical";
+    return concerns.empty() ? "healthy" : "warning";
 }
 
 void to_json(nlohmann::json& j, const DbTableStats& table) {
@@ -40,6 +69,8 @@ void to_json(nlohmann::json& j, const DbStats& stats) {
         {"slow_query_count", nullableDbValue(stats.slowQueryCount)},
         {"deadlocks", stats.deadlocks},
         {"temp_bytes", stats.tempBytes},
+        {"deadlocks_24h", nullableDbValue(stats.deadlocks24h)},
+        {"temp_bytes_24h", nullableDbValue(stats.tempBytes24h)},
         {"oldest_transaction_age_seconds", nullableDbValue(stats.oldestTransactionAgeSeconds)},
         {"largest_tables", stats.largestTables},
         {"checked_at", stats.checkedAt},

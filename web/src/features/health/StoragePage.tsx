@@ -114,10 +114,10 @@ const DbBody = ({ stats }: { stats: Raw }) => {
         <StatTile label="Connections" value={pair(stats.connections_total, stats.connections_max)} hint={num(stats.connections_max) === null ? 'limit not reported' : 'in use / max'} />
         <StatTile label="Active / idle" value={pair(stats.connections_active, stats.connections_idle)} />
         <StatTile label="Idle in transaction" value={int(stats.connections_idle_in_transaction)} />
-        <StatTile label="Cache hit ratio" value={percent(stats.cache_hit_ratio, 2)} />
+        <StatTile label="Cache hit ratio" value={percent(stats.cache_hit_ratio, 2)} hint={num(stats.cache_hit_ratio) === null ? 'not enough reads yet' : 'last hour'} />
         <StatTile label="Oldest transaction" value={seconds(stats.oldest_transaction_age_seconds)} />
-        <StatTile label="Deadlocks" value={int(stats.deadlocks)} />
-        <StatTile label="Temp files" value={bytes(stats.temp_bytes)} />
+        <StatTile label="Deadlocks" value={int(stats.deadlocks_24h)} hint="last 24 hours" />
+        <StatTile label="Temp files written" value={bytes(stats.temp_bytes_24h)} hint="last 24 hours" />
         <StatTile
           label="Slow queries"
           value={int(stats.slow_query_count)}

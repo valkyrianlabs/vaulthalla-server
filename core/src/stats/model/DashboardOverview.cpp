@@ -454,10 +454,9 @@ DashboardCardSummary dashboardOverviewBuildFuse(const DashboardOverviewCardDescr
     const auto stats = statsPtr->snapshot();
     card.checkedAt = stats.checkedAt;
 
-    if (stats.totalOps == 0) card.severity = "info";
-    else if (stats.alertableErrorRate > 0.10) card.severity = "error";
-    else if (stats.alertableErrorRate > 0.02) card.severity = "warning";
-    else if (stats.totalErrors > 0) card.severity = "info";
+    const auto errors = fuseErrorSeverity(stats);
+    if (errors != "healthy") card.severity = errors;
+    else if (stats.totalOps == 0 || stats.totalErrors > 0) card.severity = "info";
     else card.severity = "healthy";
 
     card.summary = stats.totalOps == 0 ? "No FUSE traffic has been observed yet." : "FUSE operation telemetry is live.";
@@ -474,8 +473,8 @@ DashboardCardSummary dashboardOverviewBuildFuse(const DashboardOverviewCardDescr
 
     dashboardOverviewAddMetric(card, "ops", "Ops", dashboardOverviewFormatCount(stats.totalOps), card.severity, static_cast<double>(stats.totalOps));
     dashboardOverviewAddMetric(card, "successes", "Success Ops", dashboardOverviewFormatCount(stats.totalSuccesses), "healthy", static_cast<double>(stats.totalSuccesses));
-    dashboardOverviewAddMetric(card, "alertable_error_rate", "Alertable Errors", dashboardOverviewFormatPercent(stats.alertableErrorRate), card.severity, stats.alertableErrorRate);
-    dashboardOverviewAddMetric(card, "alertable_errors", "Alertable Ops", dashboardOverviewFormatCount(stats.alertableErrors), stats.alertableErrors == 0 ? "healthy" : card.severity, static_cast<double>(stats.alertableErrors));
+    dashboardOverviewAddMetric(card, "alertable_error_rate", "Alertable Errors 1h", stats.alertableErrorRate60m ? dashboardOverviewFormatPercent(*stats.alertableErrorRate60m) : "too few operations", stats.alertableErrorRate60m ? errors : "info", stats.alertableErrorRate60m);
+    dashboardOverviewAddMetric(card, "alertable_errors", "Alertable Ops 1h", dashboardOverviewFormatCount(stats.alertableErrors60m), stats.alertableErrors60m == 0 ? "healthy" : errors == "healthy" ? "info" : errors, static_cast<double>(stats.alertableErrors60m));
     dashboardOverviewAddMetric(card, "error_rate", "Raw Errors", dashboardOverviewFormatPercent(stats.errorRate), stats.totalErrors == 0 ? "healthy" : "info", stats.errorRate);
     dashboardOverviewAddMetric(card, "total_errors", "Raw Error Ops", dashboardOverviewFormatCount(stats.totalErrors), stats.totalErrors == 0 ? "healthy" : "info", static_cast<double>(stats.totalErrors));
     dashboardOverviewAddMetric(card, "expected_errors", "Expected Ops", dashboardOverviewFormatCount(stats.expectedErrors), stats.expectedErrors == 0 ? "healthy" : "info", static_cast<double>(stats.expectedErrors));
@@ -488,10 +487,10 @@ DashboardCardSummary dashboardOverviewBuildFuse(const DashboardOverviewCardDescr
     dashboardOverviewAddMetric(card, "op_types", "Op Types", dashboardOverviewFormatCount(activeOpTypes), "info", static_cast<double>(activeOpTypes));
     dashboardOverviewAddMetric(card, "errno_types", "Errno Types", dashboardOverviewFormatCount(stats.topErrors.size()), dashboard_tone::fuseErrnoTypes(stats.topErrors.size(), stats.alertableErrnoTypes, card.severity), static_cast<double>(stats.topErrors.size()));
 
-    if (stats.alertableErrorRate > 0.10) {
-        dashboardOverviewAddIssue(card, "system.fuse.error_rate_high", "error", "FUSE alertable error rate is above 10%.", "alertable_error_rate");
-    } else if (stats.alertableErrorRate > 0.02) {
-        dashboardOverviewAddIssue(card, "system.fuse.error_rate_elevated", "warning", "FUSE alertable error rate is above 2%.", "alertable_error_rate");
+    if (errors == "error") {
+        dashboardOverviewAddIssue(card, "system.fuse.error_rate_high", "error", "More than 10% of filesystem operations failed in the last hour.", "alertable_error_rate");
+    } else if (errors == "warning") {
+        dashboardOverviewAddIssue(card, "system.fuse.error_rate_elevated", "warning", "More than 2% of filesystem operations failed in the last hour.", "alertable_error_rate");
     }
 
     return card;
@@ -603,32 +602,7 @@ DashboardCardSummary dashboardOverviewBuildDb(const DashboardOverviewCardDescrip
     auto card = dashboardOverviewBaseCard(descriptor);
     const auto stats = vh::db::query::stats::DbStats::snapshot();
     if (!stats) return dashboardOverviewUnavailableCard(descriptor, "Database stats are unavailable.");
-
-    card.checkedAt = stats->checkedAt;
-    card.severity = dashboardOverviewSeverityFromStatus(stats->status);
-    card.summary = stats->connected ? "Database telemetry is live." : "Database is not connected.";
-
-    dashboardOverviewAddMetric(card, "size", "DB Size", units::sizeText(stats->dbSizeBytes), "info", static_cast<double>(stats->dbSizeBytes), "bytes");
-    dashboardOverviewAddMetric(card, "connections", "Connections", dashboardOverviewFormatCount(stats->connectionsTotal), card.severity, static_cast<double>(stats->connectionsTotal));
-    dashboardOverviewAddMetric(card, "active_connections", "Active", dashboardOverviewFormatCount(stats->connectionsActive), "info", static_cast<double>(stats->connectionsActive));
-    dashboardOverviewAddMetric(card, "idle_connections", "Idle", dashboardOverviewFormatCount(stats->connectionsIdle), "info", static_cast<double>(stats->connectionsIdle));
-    dashboardOverviewAddMetric(card, "idle_tx_connections", "Idle Tx", dashboardOverviewFormatCount(stats->connectionsIdleInTransaction), stats->connectionsIdleInTransaction == 0 ? "healthy" : "warning", static_cast<double>(stats->connectionsIdleInTransaction));
-    dashboardOverviewAddMetric(card, "max_connections", "Max Conn", stats->connectionsMax ? dashboardOverviewFormatCount(*stats->connectionsMax) : "unknown", "info", dashboardOverviewOptionalDouble(stats->connectionsMax));
-    dashboardOverviewAddMetric(card, "cache_hit", "Cache Hit", stats->cacheHitRatio ? dashboardOverviewFormatPercent(*stats->cacheHitRatio) : "unknown", stats->cacheHitRatio ? "healthy" : "unknown", stats->cacheHitRatio);
-    dashboardOverviewAddMetric(card, "slow_queries", "Slow Queries", stats->slowQueryCount ? dashboardOverviewFormatCount(*stats->slowQueryCount) : "unknown", dashboard_tone::zeroIsHealthy(stats->slowQueryCount), dashboardOverviewOptionalDouble(stats->slowQueryCount));
-    dashboardOverviewAddMetric(card, "deadlocks", "Deadlocks", dashboardOverviewFormatCount(stats->deadlocks), stats->deadlocks == 0 ? "healthy" : "error", static_cast<double>(stats->deadlocks));
-    dashboardOverviewAddMetric(card, "temp_bytes", "Temp Bytes", units::sizeText(stats->tempBytes), "info", static_cast<double>(stats->tempBytes), "bytes");
-    dashboardOverviewAddMetric(card, "oldest_tx", "Oldest Tx", !stats->connected ? "unknown" : dashboardOverviewFormatOptionalDuration(stats->oldestTransactionAgeSeconds), dashboard_tone::dbOldestTransaction(stats->connected, stats->oldestTransactionAgeSeconds), dashboardOverviewOptionalDouble(stats->oldestTransactionAgeSeconds), "seconds");
-    dashboardOverviewAddMetric(card, "largest_tables", "Tables", dashboardOverviewFormatCount(stats->largestTables.size()), "info", static_cast<double>(stats->largestTables.size()));
-
-    if (!stats->connected) {
-        dashboardOverviewAddIssue(card, "system.db.disconnected", "error", stats->error.value_or("Database connection is unavailable."));
-    } else if (stats->status == "critical") {
-        dashboardOverviewAddIssue(card, "system.db.critical", "error", "Database health is critical.");
-    } else if (stats->status == "warning") {
-        dashboardOverviewAddIssue(card, "system.db.warning", "warning", "Database health needs attention.");
-    }
-
+    fillDatabaseCard(card, *stats);
     return card;
 }
 
@@ -674,43 +648,7 @@ DashboardCardSummary dashboardOverviewBuildOperations(const DashboardOverviewCar
     const auto stats = vh::db::query::stats::OperationStats::snapshot();
     if (!stats) return dashboardOverviewUnavailableCard(descriptor, "Operation queue stats are unavailable.");
 
-    card.checkedAt = stats->checkedAt;
-    card.severity = dashboardOverviewSeverityFromStatus(stats->overallStatus);
-    card.summary = stats->overallStatus == "healthy" ? "No stuck work is visible." : "Operation queue needs attention.";
-
-    const auto uploadProgress =
-        stats->uploadBytesExpectedActive > 0 ?
-            static_cast<double>(stats->uploadBytesReceivedActive) / static_cast<double>(stats->uploadBytesExpectedActive)
-        : 0.0;
-
-    dashboardOverviewAddMetric(card, "pending", "Pending", dashboardOverviewFormatCount(stats->pendingOperations), stats->pendingOperations == 0 ? "healthy" : "warning", static_cast<double>(stats->pendingOperations));
-    dashboardOverviewAddMetric(card, "in_progress", "In Progress", dashboardOverviewFormatCount(stats->inProgressOperations), "info", static_cast<double>(stats->inProgressOperations));
-    dashboardOverviewAddMetric(card, "stalled", "Stalled", dashboardOverviewFormatCount(stats->stalledOperations + stats->stalledShareUploads), stats->stalledOperations + stats->stalledShareUploads == 0 ? "healthy" : "error", static_cast<double>(stats->stalledOperations + stats->stalledShareUploads));
-    dashboardOverviewAddMetric(card, "failed_24h", "Failed 24h", dashboardOverviewFormatCount(stats->failedOperations24h + stats->failedShareUploads24h), stats->failedOperations24h + stats->failedShareUploads24h == 0 ? "healthy" : "warning", static_cast<double>(stats->failedOperations24h + stats->failedShareUploads24h));
-    dashboardOverviewAddMetric(card, "cancelled_24h", "Cancelled 24h", dashboardOverviewFormatCount(stats->cancelledOperations24h), stats->cancelledOperations24h == 0 ? "healthy" : "warning", static_cast<double>(stats->cancelledOperations24h));
-    dashboardOverviewAddMetric(card, "active_uploads", "Uploads", dashboardOverviewFormatCount(stats->activeShareUploads), stats->activeShareUploads == 0 ? "healthy" : "info", static_cast<double>(stats->activeShareUploads));
-    dashboardOverviewAddMetric(card, "stalled_uploads", "Stalled Uploads", dashboardOverviewFormatCount(stats->stalledShareUploads), stats->stalledShareUploads == 0 ? "healthy" : "error", static_cast<double>(stats->stalledShareUploads));
-    dashboardOverviewAddMetric(card, "failed_uploads_24h", "Failed Uploads", dashboardOverviewFormatCount(stats->failedShareUploads24h), stats->failedShareUploads24h == 0 ? "healthy" : "warning", static_cast<double>(stats->failedShareUploads24h));
-    dashboardOverviewAddMetric(card, "upload_progress", "Upload Progress", dashboardOverviewFormatPercent(uploadProgress), "info", uploadProgress);
-    dashboardOverviewAddMetric(card, "upload_received", "Upload In", units::sizeText(stats->uploadBytesReceivedActive), "info", static_cast<double>(stats->uploadBytesReceivedActive), "bytes");
-    dashboardOverviewAddMetric(card, "upload_expected", "Upload Total", units::sizeText(stats->uploadBytesExpectedActive), "info", static_cast<double>(stats->uploadBytesExpectedActive), "bytes");
-    dashboardOverviewAddMetric(card, "oldest_pending", "Oldest Pending", dashboardOverviewFormatOptionalDuration(stats->oldestPendingOperationAgeSeconds), stats->oldestPendingOperationAgeSeconds ? "warning" : "healthy", dashboardOverviewOptionalDouble(stats->oldestPendingOperationAgeSeconds), "seconds");
-    dashboardOverviewAddMetric(card, "oldest_active", "Oldest Active", dashboardOverviewFormatOptionalDuration(stats->oldestInProgressOperationAgeSeconds), "info", dashboardOverviewOptionalDouble(stats->oldestInProgressOperationAgeSeconds), "seconds");
-    dashboardOverviewAddMetric(card, "oldest_upload", "Oldest Upload", dashboardOverviewFormatOptionalDuration(stats->oldestActiveUploadAgeSeconds), "info", dashboardOverviewOptionalDouble(stats->oldestActiveUploadAgeSeconds), "seconds");
-    dashboardOverviewAddMetric(card, "move_ops", "Move", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats->operationsByType, "move")), "info", static_cast<double>(dashboardOverviewMapCount(stats->operationsByType, "move")));
-    dashboardOverviewAddMetric(card, "copy_ops", "Copy", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats->operationsByType, "copy")), "info", static_cast<double>(dashboardOverviewMapCount(stats->operationsByType, "copy")));
-    dashboardOverviewAddMetric(card, "rename_ops", "Rename", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats->operationsByType, "rename")), "info", static_cast<double>(dashboardOverviewMapCount(stats->operationsByType, "rename")));
-    dashboardOverviewAddMetric(card, "success_ops", "Success", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats->operationsByStatus, "success")), "healthy", static_cast<double>(dashboardOverviewMapCount(stats->operationsByStatus, "success")));
-    dashboardOverviewAddMetric(card, "error_ops", "Error", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats->operationsByStatus, "error")), dashboardOverviewMapCount(stats->operationsByStatus, "error") == 0 ? "healthy" : "warning", static_cast<double>(dashboardOverviewMapCount(stats->operationsByStatus, "error")));
-
-    if (stats->stalledOperations + stats->stalledShareUploads > 0) {
-        dashboardOverviewAddIssue(card, "system.operations.stalled", "error", "One or more operations or uploads appear stalled.", "stalled");
-    } else if (stats->failedOperations24h + stats->failedShareUploads24h > 0) {
-        dashboardOverviewAddIssue(card, "system.operations.failed_recent", "warning", "Operations or uploads failed in the last 24 hours.");
-    } else if (stats->pendingOperations + stats->inProgressOperations + stats->activeShareUploads > 0) {
-        dashboardOverviewAddIssue(card, "system.operations.active_work", "warning", "Queued or active work is present.");
-    }
-
+    fillOperationsCard(card, *stats);
     return card;
 }
 
@@ -811,16 +749,16 @@ void dashboardOverviewAddMoneyMetric(
     );
 }
 
+// Budgets are told on several cards, and each problem is one finding, on one of them: blocked syncs and warnings on the
+// budget card, critical alerts on the alerts card, waiting overrides on theirs. A card's severity is that of its own.
 std::string dashboardOverviewBudgetSeverity(const vh::storage::s3::pricing::PriceBudgetDashboardStats& stats) {
-    if (stats.critical_notifications > 0 || stats.blocked_syncs_24h > 0) return "error";
-    if (stats.warning_notifications > 0 || stats.pending_overrides > 0) return "warning";
     return stats.active_policies > 0 ? "healthy" : "info";
 }
 
 DashboardCardSummary dashboardOverviewBuildPricingBudget(const DashboardOverviewCardDescriptor& descriptor) {
     auto card = dashboardOverviewBaseCard(descriptor);
     const auto stats = vh::storage::s3::pricing::PriceBudgetService{}.dashboardStats();
-    card.severity = dashboardOverviewBudgetSeverity(stats);
+    card.severity = stats.blocked_syncs_24h > 0 ? "error" : stats.warning_notifications > 0 ? "warning" : dashboardOverviewBudgetSeverity(stats);
     card.summary = stats.active_policies == 0
         ? "No S3 price budget policies are active."
         : "S3 price budget guardrails are configured.";
@@ -835,7 +773,7 @@ DashboardCardSummary dashboardOverviewBuildPricingBudget(const DashboardOverview
 
     if (stats.blocked_syncs_24h > 0)
         dashboardOverviewAddIssue(card, "system.pricing.blocked", "error", "S3 price budget enforcement blocked syncs in the last 24 hours.", "blocked_syncs");
-    else if (stats.warning_notifications > 0)
+    if (stats.warning_notifications > 0)
         dashboardOverviewAddIssue(card, "system.pricing.warnings", "warning", "Unacknowledged S3 price budget warnings are active.", "warnings");
 
     return card;
@@ -890,15 +828,17 @@ DashboardCardSummary dashboardOverviewBuildPricingVaults(const DashboardOverview
     dashboardOverviewAddMetric(card, "top_vault", "Top Vault", top == totals.end() ? "none" : std::to_string(top->first), "info");
     dashboardOverviewAddMoneyMetric(card, "top_spend", "Top Spend", top == totals.end() ? std::nullopt : std::optional<double>(top->second), stats.currency, "info");
     dashboardOverviewAddMetric(card, "projected_overage_vaults", "Overage", dashboardOverviewFormatCount(overageVaults), overageVaults == 0 ? "healthy" : "warning", overageVaults);
-    if (overageVaults > 0)
+    if (overageVaults > 0) {
+        card.severity = "warning";
         dashboardOverviewAddIssue(card, "system.pricing.vault_overage", "warning", "One or more vaults are projected to exceed a budget.", "projected_overage_vaults");
+    }
     return card;
 }
 
 DashboardCardSummary dashboardOverviewBuildPricingAlerts(const DashboardOverviewCardDescriptor& descriptor) {
     auto card = dashboardOverviewBaseCard(descriptor);
     const auto stats = vh::storage::s3::pricing::PriceBudgetService{}.dashboardStats();
-    card.severity = stats.critical_notifications > 0 ? "error" : stats.warning_notifications > 0 ? "warning" : "healthy";
+    card.severity = stats.critical_notifications > 0 ? "error" : stats.warning_notifications > 0 ? "info" : "healthy";
     card.summary = stats.unacknowledged_notifications == 0 ? "No active budget alerts require acknowledgement." : "Budget alerts require review.";
 
     dashboardOverviewAddMetric(card, "unacknowledged", "Unacked", dashboardOverviewFormatCount(stats.unacknowledged_notifications), stats.unacknowledged_notifications == 0 ? "healthy" : "warning", stats.unacknowledged_notifications);
@@ -947,7 +887,7 @@ DashboardCardSummary dashboardOverviewBuildPricingOverrides(const DashboardOverv
         if (budgetOverride.status == "denied") ++denied;
         if (budgetOverride.status == "used") ++used;
     }
-    card.severity = stats.blocked_syncs_24h > 0 ? "error" : stats.pending_overrides > 0 ? "warning" : "healthy";
+    card.severity = stats.pending_overrides > 0 ? "warning" : stats.blocked_syncs_24h > 0 ? "info" : "healthy";
     card.summary = stats.pending_overrides > 0 ? "Budget override requests are waiting for review." : "No pending budget override requests.";
     dashboardOverviewAddMetric(card, "blocked_syncs", "Blocked 24h", dashboardOverviewFormatCount(stats.blocked_syncs_24h), stats.blocked_syncs_24h == 0 ? "healthy" : "error", stats.blocked_syncs_24h);
     dashboardOverviewAddMetric(card, "pending", "Pending", dashboardOverviewFormatCount(stats.pending_overrides), stats.pending_overrides == 0 ? "healthy" : "warning", stats.pending_overrides);
@@ -959,7 +899,7 @@ DashboardCardSummary dashboardOverviewBuildPricingOverrides(const DashboardOverv
     return card;
 }
 
-DashboardCardSummary dashboardOverviewBuildCard(const DashboardOverviewCardDescriptor& descriptor) {
+DashboardCardSummary dashboardOverviewBuildKnownCard(const DashboardOverviewCardDescriptor& descriptor) {
     try {
         if (descriptor.id == "system.health") return dashboardOverviewBuildSystemHealth(descriptor);
         if (descriptor.id == "system.threadpools") return dashboardOverviewBuildThreadPools(descriptor);
@@ -978,10 +918,20 @@ DashboardCardSummary dashboardOverviewBuildCard(const DashboardOverviewCardDescr
         if (descriptor.id == "system.pricing_catalog") return dashboardOverviewBuildPricingCatalog(descriptor);
         if (descriptor.id == "system.pricing_overrides") return dashboardOverviewBuildPricingOverrides(descriptor);
         if (descriptor.id == "system.trends") return dashboardOverviewBuildTrends(descriptor);
-        return dashboardOverviewUnavailableCard(descriptor, "Unknown dashboard card.");
+        return dashboardOverviewUnavailableCard(descriptor, "This card is not built by this server.");
     } catch (const std::exception& e) {
         return dashboardOverviewUnavailableCard(descriptor, e.what());
     }
+}
+
+DashboardCardSummary dashboardOverviewBuildCard(const DashboardOverviewCardDescriptor& descriptor) {
+    // Asking for a card there is none of is the caller's mistake, not the server's health.
+    const auto known = dashboardOverviewCardDescriptors();
+    if (std::ranges::find(known, descriptor.id, &DashboardOverviewCardDescriptor::id) == known.end())
+        return dashboardOverviewUnavailableCard(descriptor, "Unknown dashboard card.");
+    auto card = dashboardOverviewBuildKnownCard(descriptor);
+    addUnexplainedFinding(card);
+    return card;
 }
 
 DashboardOverviewCardDescriptor dashboardOverviewDescriptorForUnknown(const std::string& id) {
@@ -1033,6 +983,7 @@ DashboardSectionSummary dashboardOverviewBuildSection(
         hasCard = true;
         if (card.severity == "unknown") hasUnknown = true;
         if (card.available) section.severity = dashboardOverviewWorstSeverity(section.severity, card.severity);
+        else if (!card.warnings.empty()) section.severity = dashboardOverviewWorstSeverity(section.severity, "warning");
         section.warningCount += static_cast<std::uint32_t>(card.warnings.size());
         section.errorCount += static_cast<std::uint32_t>(card.errors.size());
         section.checkedAt = std::max(section.checkedAt, card.checkedAt);
@@ -1083,14 +1034,6 @@ namespace dashboard_tone {
 std::string zeroIsHealthy(const std::optional<std::uint64_t>& value, const std::string& nonZeroTone) {
     if (!value) return "unknown";
     return *value == 0 ? "healthy" : nonZeroTone;
-}
-
-std::string dbOldestTransaction(const bool connected, const std::optional<std::uint64_t>& ageSeconds) {
-    if (!connected) return "unknown";
-    if (!ageSeconds) return "healthy";
-    if (*ageSeconds >= kDbOldestTransactionCriticalSeconds) return "error";
-    if (*ageSeconds >= kDbOldestTransactionWarningSeconds) return "warning";
-    return "healthy";
 }
 
 std::string fuseErrnoTypes(const std::size_t errnoTypes, const std::uint64_t alertableErrnoTypes, const std::string& cardSeverity) {
@@ -1146,10 +1089,11 @@ DashboardOverview DashboardOverview::build(const DashboardOverviewRequest& reque
     bool sawVisibleStatus = false;
     bool sawUnknown = false;
     for (const auto& card : overview.cards) {
-        if (!card.available) continue;
-        sawVisibleStatus = true;
-        if (card.severity == "unknown") sawUnknown = true;
-        worst = dashboardOverviewWorstSeverity(worst, card.severity);
+        if (card.available) {
+            sawVisibleStatus = true;
+            if (card.severity == "unknown") sawUnknown = true;
+            worst = dashboardOverviewWorstSeverity(worst, card.severity);
+        }
         overview.warningCount += static_cast<std::uint32_t>(card.warnings.size());
         overview.errorCount += static_cast<std::uint32_t>(card.errors.size());
         for (const auto& error : card.errors) dashboardOverviewAddAttention(overview, card, error);
@@ -1316,6 +1260,99 @@ void to_json(nlohmann::json& j, const DashboardOverview& overview) {
 
 namespace vh::stats::model {
 
+void addUnexplainedFinding(DashboardCardSummary& card) {
+    if (card.severity == "healthy" || card.severity == "info" || !card.warnings.empty() || !card.errors.empty()) return;
+    dashboardOverviewAddIssue(card, card.id + kCardUnavailableSuffix, "warning",
+                              card.available ? card.title + " reports \"" + card.severity + "\" and not why."
+                                             : card.title + " could not be checked: " + card.unavailableReason.value_or(card.summary));
+}
+
+void fillDatabaseCard(DashboardCardSummary& card, const DbStats& stats) {
+    card.checkedAt = stats.checkedAt;
+    card.severity = dashboardOverviewSeverityFromStatus(stats.status);
+    card.summary = stats.connected ? "Database telemetry is live." : "Database is not connected.";
+
+    const auto concerns = dbConcerns(stats);
+    const auto tone = [&concerns](const std::string& key, const bool measured) -> std::string {
+        if (!measured) return "unknown";
+        const auto it = std::ranges::find(concerns, key, &DbConcern::metricKey);
+        return it == concerns.end() ? "healthy" : it->severity;
+    };
+
+    dashboardOverviewAddMetric(card, "size", "DB Size", units::sizeText(stats.dbSizeBytes), "info", static_cast<double>(stats.dbSizeBytes), "bytes");
+    dashboardOverviewAddMetric(card, "connections", "Connections", dashboardOverviewFormatCount(stats.connectionsTotal), tone("connections", stats.connected), static_cast<double>(stats.connectionsTotal));
+    dashboardOverviewAddMetric(card, "active_connections", "Active", dashboardOverviewFormatCount(stats.connectionsActive), "info", static_cast<double>(stats.connectionsActive));
+    dashboardOverviewAddMetric(card, "idle_connections", "Idle", dashboardOverviewFormatCount(stats.connectionsIdle), "info", static_cast<double>(stats.connectionsIdle));
+    dashboardOverviewAddMetric(card, "idle_tx_connections", "Idle Tx", dashboardOverviewFormatCount(stats.connectionsIdleInTransaction), stats.connectionsIdleInTransaction == 0 ? "healthy" : "info", static_cast<double>(stats.connectionsIdleInTransaction));
+    dashboardOverviewAddMetric(card, "max_connections", "Max Conn", stats.connectionsMax ? dashboardOverviewFormatCount(*stats.connectionsMax) : "unknown", "info", dashboardOverviewOptionalDouble(stats.connectionsMax));
+    dashboardOverviewAddMetric(card, "cache_hit", "Cache Hit 1h", stats.cacheHitRatio ? dashboardOverviewFormatPercent(*stats.cacheHitRatio) : stats.connected ? "not enough reads yet" : "unknown", stats.connected ? "info" : "unknown", stats.cacheHitRatio);
+    dashboardOverviewAddMetric(card, "slow_queries", "Slow Queries", stats.slowQueryCount ? dashboardOverviewFormatCount(*stats.slowQueryCount) : "unknown", dashboard_tone::zeroIsHealthy(stats.slowQueryCount, "info"), dashboardOverviewOptionalDouble(stats.slowQueryCount));
+    dashboardOverviewAddMetric(card, "deadlocks", "Deadlocks 24h", stats.deadlocks24h ? dashboardOverviewFormatCount(*stats.deadlocks24h) : "unknown", tone("deadlocks", stats.deadlocks24h.has_value()), dashboardOverviewOptionalDouble(stats.deadlocks24h));
+    dashboardOverviewAddMetric(card, "temp_bytes_24h", "Temp Written 24h", stats.tempBytes24h ? units::sizeText(*stats.tempBytes24h) : "unknown", stats.tempBytes24h ? "info" : "unknown", dashboardOverviewOptionalDouble(stats.tempBytes24h), "bytes");
+    dashboardOverviewAddMetric(card, "oldest_tx", "Oldest Tx", !stats.connected ? "unknown" : dashboardOverviewFormatOptionalDuration(stats.oldestTransactionAgeSeconds), tone("oldest_tx", stats.connected), dashboardOverviewOptionalDouble(stats.oldestTransactionAgeSeconds), "seconds");
+    dashboardOverviewAddMetric(card, "largest_tables", "Tables", dashboardOverviewFormatCount(stats.largestTables.size()), "info", static_cast<double>(stats.largestTables.size()));
+
+    if (!stats.connected) {
+        dashboardOverviewAddIssue(card, "system.db.disconnected", "error", stats.error.value_or("Database connection is unavailable."));
+        return;
+    }
+    const auto worded = [&concerns](const std::string& severity) {
+        std::pair<std::string, std::optional<std::string>> out;
+        for (const auto& c : concerns) {
+            if (c.severity != severity) continue;
+            out.first += (out.first.empty() ? "" : " ") + c.message;
+            if (!out.second) out.second = c.metricKey;
+        }
+        return out;
+    };
+    if (const auto [message, metric] = worded("error"); metric)
+        dashboardOverviewAddIssue(card, "system.db.critical", "error", message, metric);
+    if (const auto [message, metric] = worded("warning"); metric)
+        dashboardOverviewAddIssue(card, "system.db.warning", "warning", message, metric);
+}
+
+void fillOperationsCard(DashboardCardSummary& card, const OperationStats& stats) {
+    card.checkedAt = stats.checkedAt;
+    card.severity = dashboardOverviewSeverityFromStatus(stats.overallStatus);
+    card.summary = stats.overallStatus == "healthy" ? "No stuck work is visible." : "Operation queue needs attention.";
+
+    const auto uploadProgress =
+        stats.uploadBytesExpectedActive > 0 ?
+            static_cast<double>(stats.uploadBytesReceivedActive) / static_cast<double>(stats.uploadBytesExpectedActive)
+        : 0.0;
+
+    dashboardOverviewAddMetric(card, "pending", "Pending", dashboardOverviewFormatCount(stats.pendingOperations), stats.pendingOperations == 0 ? "healthy" : "info", static_cast<double>(stats.pendingOperations));
+    dashboardOverviewAddMetric(card, "in_progress", "In Progress", dashboardOverviewFormatCount(stats.inProgressOperations), "info", static_cast<double>(stats.inProgressOperations));
+    dashboardOverviewAddMetric(card, "stalled", "Stalled", dashboardOverviewFormatCount(stats.stalledOperations + stats.stalledShareUploads), stats.stalledOperations + stats.stalledShareUploads == 0 ? "healthy" : "error", static_cast<double>(stats.stalledOperations + stats.stalledShareUploads));
+    dashboardOverviewAddMetric(card, "failed_24h", "Failed 24h", dashboardOverviewFormatCount(stats.failedOperations24h + stats.failedShareUploads24h), stats.failedOperations24h + stats.failedShareUploads24h == 0 ? "healthy" : "warning", static_cast<double>(stats.failedOperations24h + stats.failedShareUploads24h));
+    dashboardOverviewAddMetric(card, "cancelled_24h", "Cancelled 24h", dashboardOverviewFormatCount(stats.cancelledOperations24h), "info", static_cast<double>(stats.cancelledOperations24h));
+    dashboardOverviewAddMetric(card, "active_uploads", "Uploads", dashboardOverviewFormatCount(stats.activeShareUploads), stats.activeShareUploads == 0 ? "healthy" : "info", static_cast<double>(stats.activeShareUploads));
+    dashboardOverviewAddMetric(card, "stalled_uploads", "Stalled Uploads", dashboardOverviewFormatCount(stats.stalledShareUploads), stats.stalledShareUploads == 0 ? "healthy" : "error", static_cast<double>(stats.stalledShareUploads));
+    dashboardOverviewAddMetric(card, "failed_uploads_24h", "Failed Uploads", dashboardOverviewFormatCount(stats.failedShareUploads24h), stats.failedShareUploads24h == 0 ? "healthy" : "warning", static_cast<double>(stats.failedShareUploads24h));
+    dashboardOverviewAddMetric(card, "upload_progress", "Upload Progress", dashboardOverviewFormatPercent(uploadProgress), "info", uploadProgress);
+    dashboardOverviewAddMetric(card, "upload_received", "Upload In", units::sizeText(stats.uploadBytesReceivedActive), "info", static_cast<double>(stats.uploadBytesReceivedActive), "bytes");
+    dashboardOverviewAddMetric(card, "upload_expected", "Upload Total", units::sizeText(stats.uploadBytesExpectedActive), "info", static_cast<double>(stats.uploadBytesExpectedActive), "bytes");
+    dashboardOverviewAddMetric(card, "oldest_pending", "Oldest Pending", dashboardOverviewFormatOptionalDuration(stats.oldestPendingOperationAgeSeconds), stats.oldestPendingOperationAgeSeconds ? "info" : "healthy", dashboardOverviewOptionalDouble(stats.oldestPendingOperationAgeSeconds), "seconds");
+    dashboardOverviewAddMetric(card, "oldest_active", "Oldest Active", dashboardOverviewFormatOptionalDuration(stats.oldestInProgressOperationAgeSeconds), "info", dashboardOverviewOptionalDouble(stats.oldestInProgressOperationAgeSeconds), "seconds");
+    dashboardOverviewAddMetric(card, "oldest_upload", "Oldest Upload", dashboardOverviewFormatOptionalDuration(stats.oldestActiveUploadAgeSeconds), "info", dashboardOverviewOptionalDouble(stats.oldestActiveUploadAgeSeconds), "seconds");
+    dashboardOverviewAddMetric(card, "move_ops", "Move", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats.operationsByType, "move")), "info", static_cast<double>(dashboardOverviewMapCount(stats.operationsByType, "move")));
+    dashboardOverviewAddMetric(card, "copy_ops", "Copy", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats.operationsByType, "copy")), "info", static_cast<double>(dashboardOverviewMapCount(stats.operationsByType, "copy")));
+    dashboardOverviewAddMetric(card, "rename_ops", "Rename", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats.operationsByType, "rename")), "info", static_cast<double>(dashboardOverviewMapCount(stats.operationsByType, "rename")));
+    dashboardOverviewAddMetric(card, "success_ops", "Success", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats.operationsByStatus, "success")), "healthy", static_cast<double>(dashboardOverviewMapCount(stats.operationsByStatus, "success")));
+    dashboardOverviewAddMetric(card, "error_ops", "Error", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats.operationsByStatus, "error")), dashboardOverviewMapCount(stats.operationsByStatus, "error") == 0 ? "healthy" : "info", static_cast<double>(dashboardOverviewMapCount(stats.operationsByStatus, "error")));
+
+    addOperationFindings(card, stats);
+}
+
+void addOperationFindings(DashboardCardSummary& card, const OperationStats& stats) {
+    const auto stalled = stats.stalledOperations + stats.stalledShareUploads;
+    const auto failed = stats.failedOperations24h + stats.failedShareUploads24h;
+    if (stalled > 0)
+        dashboardOverviewAddIssue(card, "system.operations.stalled", "error", "One or more operations or uploads appear stalled.", "stalled");
+    if (failed > 0)
+        dashboardOverviewAddIssue(card, "system.operations.failed_recent", "warning", "Operations or uploads failed in the last 24 hours.", "failed_24h");
+}
+
 void addPricingSourceFinding(DashboardCardSummary& card, const bool decisionNeeded) {
     if (!decisionNeeded) return;
     dashboardOverviewAddIssue(card, "system.pricing.source_undecided", "warning",
@@ -1333,6 +1370,11 @@ void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats
             dashboardOverviewAddMetric(card, "opaque_bytes", "Opaque stored",
                                        units::sizeText(*stats.opaqueStorageBytes), "info",
                                        static_cast<double>(*stats.opaqueStorageBytes), "bytes");
+    }
+    // Without a backend there is no backend status, and none is missed while opaque vaults are what it hosts.
+    if (stats.vaultCountTotal == 0 && hosted > 0 && card.severity == "unknown") {
+        card.severity = "healthy";
+        card.summary = "This server hosts opaque vaults only.";
     }
     if (stats.vaultCountTotal == 0 && hosted == 0)
         dashboardOverviewAddIssue(card, "system.storage.no_vaults", "warning", "No vault backends are available.",

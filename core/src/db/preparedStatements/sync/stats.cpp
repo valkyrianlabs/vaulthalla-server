@@ -37,6 +37,7 @@ void vh::db::Connection::initPreparedSyncStats() const {
         )SQL"
     );
 
+    // Runs stored by older servers hold '' where there was no error (#698).
     conn_->prepare("sync_stats.last_error",
         R"SQL(
             SELECT
@@ -48,9 +49,9 @@ void vh::db::Connection::initPreparedSyncStats() const {
             WHERE vault_id = $1
               AND (
                     status = 'error'
-                    OR error_code IS NOT NULL
-                    OR error_message IS NOT NULL
-                    OR stall_reason IS NOT NULL
+                    OR NULLIF(error_code, '') IS NOT NULL
+                    OR NULLIF(error_message, '') IS NOT NULL
+                    OR NULLIF(stall_reason, '') IS NOT NULL
                   )
             ORDER BY timestamp_begin DESC
             LIMIT 1;
@@ -80,11 +81,11 @@ void vh::db::Connection::initPreparedSyncStats() const {
             SELECT
                 COUNT(*) FILTER (
                     WHERE timestamp_begin >= CURRENT_TIMESTAMP - INTERVAL '24 hours'
-                      AND (status = 'error' OR error_code IS NOT NULL OR error_message IS NOT NULL)
+                      AND (status = 'error' OR NULLIF(error_code, '') IS NOT NULL OR NULLIF(error_message, '') IS NOT NULL)
                 ) AS error_count_24h,
                 COUNT(*) FILTER (
                     WHERE timestamp_begin >= CURRENT_TIMESTAMP - INTERVAL '7 days'
-                      AND (status = 'error' OR error_code IS NOT NULL OR error_message IS NOT NULL)
+                      AND (status = 'error' OR NULLIF(error_code, '') IS NOT NULL OR NULLIF(error_message, '') IS NOT NULL)
                 ) AS error_count_7d,
                 COALESCE(SUM(num_failed_ops) FILTER (
                     WHERE timestamp_begin >= CURRENT_TIMESTAMP - INTERVAL '24 hours'

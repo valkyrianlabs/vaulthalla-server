@@ -36,6 +36,11 @@ namespace {
         return f.is_null() ? std::string{} : f.as<std::string>();
     }
 
+    // NULL, not '', for what the run doesn't have: queries ask with IS NOT NULL (#698).
+    std::optional<std::string> nullIfEmpty(const std::string& value) {
+        return value.empty() ? std::nullopt : std::make_optional(value);
+    }
+
     std::optional<std::string> as_optional_string(pqxx::row_ref r, const char* col) {
         const auto f = r[col];
         return f.is_null() ? std::nullopt : std::make_optional(f.as<std::string>());
@@ -395,9 +400,9 @@ pqxx::params Event::getParams() const noexcept {
 
         timestampToString(heartbeat_at),
 
-        stall_reason,
-        error_code,
-        error_message,
+        nullIfEmpty(stall_reason),
+        nullIfEmpty(error_code),
+        nullIfEmpty(error_message),
 
         num_ops_total,
         num_failed_ops,
