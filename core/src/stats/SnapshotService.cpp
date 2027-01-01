@@ -835,7 +835,12 @@ void SnapshotService::collectRuntimeSnapshots(detail::RuntimeWindowAccumulator& 
 
     snapshotServiceTry("system.db", [] {
         const auto stats = db::query::stats::DbStats::snapshot();
-        if (stats) db::query::stats::Snapshot::insertSystem("system.db", nlohmann::json(*stats));
+        if (!stats) return;
+        // The raw counters are what DbStats measures its windows from after a restart.
+        nlohmann::json payload = *stats;
+        payload["blks_hit"] = stats->blocksHit;
+        payload["blks_read"] = stats->blocksRead;
+        db::query::stats::Snapshot::insertSystem("system.db", payload);
     });
 
     snapshotServiceTry("system.db typed", [&batch, windowStart, windowEnd, windowSeconds] {

@@ -7,9 +7,20 @@ vaulthalla/desktop#75; server issues #482, #483).
   (`core/src/stats/model/DashboardOverview.cpp`). Its code is its **class** and is a contract: never reuse one for
   another meaning.
 - **`health::Catalog`** (`core/src/health/Catalog.cpp`) lists every class: card, title, worst severity, whether it is
-  worth interrupting someone (`notifies`: every error; a warning only when it is not normal work, so not
-  `system.operations.active_work`), and remedies. A new code without a catalog entry fails
+  worth interrupting someone (`notifies`: every error; a warning only when something is wrong or waits on a person), and
+  remedies. Normal work is no finding: queued or running operations only show as counts (`fillOperationsCard`; `OperationFindings.*`).
+  Removing a class takes a migration that deletes its marks (223): `unsilence` refuses a class the catalog lacks, so a
+  silence without an expiry would be listed for good. A new code without a catalog entry fails
   `HealthCatalog.CoversEveryCodeTheCardsRaise`.
+- **A card that isn't healthy or info has a finding** (`addUnexplainedFinding`, last step of every card): one without its own
+  gets `<card id>.unavailable` (warning, doesn't notify: usually the database is away, which `system.db.disconnected` tells).
+  Budget problems are one finding on one card (`dashboardOverviewBudgetSeverity`'s comment); a card's severity is that of its own.
+- **Measured over a window, never a lifetime counter:** `system.fuse.error_rate_*` from `FuseStatsSnapshot::alertableErrorRate60m`
+  (minute slots in `FuseStats`, unset under 100 operations); the database's from `DbCounterHistory` (in memory, one sample a
+  minute, seeded once per process from the `system.db` rows of `stats_snapshot`). `dbConcerns` is the one rule behind the
+  database's status, findings and metric tones: connections, oldest transaction, deadlocks in 24 h. The cache hit ratio (60 min) is
+  shown and never judged (Cooper's decision: PostgreSQL's performance isn't Vaulthalla's to answer for). Tests:
+  `DbCounterHistory.*`, `DatabaseCard.*`, `OperationFindings.*`, `FuseStatsTest.*`, `HealthSignalsDbTest.*`.
 - **`system.pricing.source_undecided`** (#547, card `system.pricing_catalog`, warning, notifies, remedy
   `/settings#pricing`): one per node while `pricing.source_policy` is unset, `pricing.enabled` is true and the node has a
   priced S3 upstream (`pricingSourceDecisionNeeded`); raised by `stats::model::addPricingSourceFinding` (the literal
@@ -103,15 +114,15 @@ vaulthalla/desktop#75; server issues #482, #483).
 - **Tests:** `core/tests/unit/test_health_findings.cpp` (`HealthPushDb.*` for the push, driven by explicit times
   through `tick(now)` and the delivery seam), `contract/models_health.cpp`. A test replaces the source of findings
   with `health::setActiveSourceForTesting`.
-- **Console** (#483, `web/src/features/health/findings/`): the Overview's "Needs attention" (`FindingsPanel`, from
-  `health.findings.list {include_catalog: true}`) shows each finding's state; `can_manage` accounts get Acknowledge,
+- **Console** (#483, `web/src/features/health/findings/`): the overview's findings (`overview/Attention.tsx`, from
+  `health.findings.list {include_catalog: true}`) show three, the rest behind a count, each with its state; `can_manage` accounts get Acknowledge,
   Silence (`SilenceDialog`, lazy: 1 h, 24 h, 7 d, until turned back on; note up to 500 UTF-8 bytes as the server counts
-  it), Turn back on and each `open` remedy whose href is a console path. "Silenced" lists silenced findings and the
+  it), Turn back on and each `open` remedy whose href is a console path. One that clears says "Resolved at …" and then goes; a finding opens the inspector (`?finding=<class>`). "N silenced" lists silenced findings and the
   answer's `silences` (titles from the catalog). Change answers replace the cached list (catalog kept) and the
-  severity rollup. The top bar dot (`HealthIndicator`) reads the unattended counts (`badgeFor`: all seen = "Nothing
-  new", never green); the Hero and section badges keep the true counts. `push.ts` holds one ref-counted
+  severity rollup. The top bar badge (`HealthIndicator`) reads the unattended counts (`badgeFor`: all seen = "Nothing
+  new", never green). `push.ts` holds one ref-counted
   `health.subscribe` while the top bar or any health view is mounted (capability `health.push` via `lib/hello.ts`),
-  invalidates the findings and severity on each `health.changed`, resubscribes on every socket open, and reports
+  invalidates the findings, the severity and the overview on each `health.changed`, resubscribes on every socket open, and reports
   "subscribed" so those reads stop polling; `"subscribed": false`, a dropped socket or no capability means polling.
   Words in `copy.ts`, rules in `model.ts` (both unit-tested); `tests/e2e/health.spec.ts` scripts it offline.
 - **Not built yet:** email following findings.

@@ -31,6 +31,9 @@ export interface IFuseStats {
   error_rate: number
   expected_error_rate: number
   alertable_error_rate: number
+  ops_60m: number
+  alertable_errors_60m: number
+  alertable_error_rate_60m: number | null
   read_bytes: number
   write_bytes: number
   open_handles_current: number
@@ -157,6 +160,9 @@ export class FuseStats implements IFuseStats {
   error_rate = 0
   expected_error_rate = 0
   alertable_error_rate = 0
+  ops_60m = 0
+  alertable_errors_60m = 0
+  alertable_error_rate_60m: number | null = null
   read_bytes = 0
   write_bytes = 0
   open_handles_current = 0
@@ -175,6 +181,9 @@ export class FuseStats implements IFuseStats {
     this.error_rate = data.error_rate ?? this.error_rate
     this.expected_error_rate = data.expected_error_rate ?? this.expected_error_rate
     this.alertable_error_rate = data.alertable_error_rate ?? this.alertable_error_rate
+    this.ops_60m = data.ops_60m ?? this.ops_60m
+    this.alertable_errors_60m = data.alertable_errors_60m ?? this.alertable_errors_60m
+    this.alertable_error_rate_60m = data.alertable_error_rate_60m ?? this.alertable_error_rate_60m
     this.read_bytes = data.read_bytes ?? this.read_bytes
     this.write_bytes = data.write_bytes ?? this.write_bytes
     this.open_handles_current = data.open_handles_current ?? this.open_handles_current
@@ -202,6 +211,9 @@ export class FuseStats implements IFuseStats {
       error_rate: computedRate(totalErrors, totalOps, asNumber(data.error_rate, Number.NaN)),
       expected_error_rate: computedRate(expectedErrors, totalOps, asNumber(data.expected_error_rate, Number.NaN)),
       alertable_error_rate: computedRate(alertableErrors, totalOps, asNumber(data.alertable_error_rate, Number.NaN)),
+      ops_60m: asNumber(data.ops_60m),
+      alertable_errors_60m: asNumber(data.alertable_errors_60m),
+      alertable_error_rate_60m: typeof data.alertable_error_rate_60m === 'number' ? data.alertable_error_rate_60m : null,
       read_bytes: asNumber(data.read_bytes),
       write_bytes: asNumber(data.write_bytes),
       open_handles_current: asNumber(data.open_handles_current),

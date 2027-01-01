@@ -66,7 +66,7 @@ std::shared_ptr<CommandUsage> silence(const std::weak_ptr<CommandUsage>& parent)
                          .withGen("level", contract::gen::pattern("warning")),
                      note};
     cmd->optional_flags = {jsonOut};
-    cmd->examples = {{"vh health silence system.operations.active_work", "Never mention queued work again."},
+    cmd->examples = {{"vh health silence system.storage.aws_access_keys", "Never mention long-lived AWS keys again."},
                      {"vh health silence system.retention.warning --for 7d", "Quiet for a week."}};
     return cmd;
 }
@@ -92,7 +92,7 @@ std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& parent) {
     cmd->optional_flags = {jsonOut};
     cmd->examples = {{"vh health", "What needs attention now."},
                      {"vh health --json", "The same as JSON."},
-                     {"vh health silence system.operations.active_work", "Stop hearing about queued work."}};
+                     {"vh health silence system.retention.warning --for 7d", "Stop hearing about late cleanup for a week."}};
     cmd->subcommands = {list(cmd->weak_from_this()), ack(cmd->weak_from_this()), silence(cmd->weak_from_this()),
                         unsilence(cmd->weak_from_this())};
     return cmd;

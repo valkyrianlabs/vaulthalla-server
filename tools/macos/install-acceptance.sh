@@ -92,7 +92,8 @@ sealed_slots() { ls "$STATE"/.sealed_*.blob/ 2>/dev/null; }
 sealed_by_backend() {  # the DB password in the reported backend's format, nothing left in the other one
   local ext other
   case "$(status_sealer)" in secure-enclave) ext=se other=key ;; file) ext=key other=se ;; *) return 1 ;; esac
-  sealed_slots | grep -qx "psql\.$ext" && ! sealed_slots | grep -q "\.$other\$"
+  local slots; slots=$(sealed_slots) || true
+  grep -qx "psql\.$ext" <<<"$slots" && ! grep -q "\.$other\$" <<<"$slots"
 }
 
 client() {  # client seed|verify: the admin password goes from the state dir to the unprivileged client on stdin
@@ -370,7 +371,9 @@ caddy_private() {
   [ "$(stat -f '%Sp %Su' "$SUPPORT/caddy")" = "drwx------ _vaulthalla" ] && [ "$(stat -f '%Lp' "$SUPPORT/caddy/Caddyfile")" = 600 ]
 }
 ca_constrained() {
-  openssl x509 -in "$SUPPORT/vaulthalla-local-ca.crt" -noout -text | grep -A2 'Name Constraints' | grep -q "DNS:$CADDY_NAME"
+  local text; text=$(openssl x509 -in "$SUPPORT/vaulthalla-local-ca.crt" -noout -text) || return 1
+  text=$(grep -A2 'Name Constraints' <<<"$text") || return 1
+  grep -q "DNS:$CADDY_NAME" <<<"$text"
 }
 ws_through_caddy() {
   as_client "$PY" - "$SUPPORT/vaulthalla-local-ca.crt" "$CADDY_NAME" <<'WSEOF'
@@ -418,13 +421,14 @@ free_uid() {
   local used id
   used=$(dscl . -list /Users UniqueID | awk '{print $2}')
   # Human-range uids (>= 501), hidden, no shell, no password, and high enough to stay clear of real accounts.
-  for id in $(seq 949 -1 900); do echo "$used" | grep -qx "$id" || { echo "$id"; return; }; done
+  for id in $(seq 949 -1 900); do grep -qx "$id" <<<"$used" || { echo "$id"; return; }; done
   return 1
 }
 
 make_test_user() {
   if dscl . -read "/Users/$1" RecordName >/dev/null 2>&1; then
-    dscl . -read "/Users/$1" RealName | grep -qF "$TEST_MARK" || die "$1 exists and isn't ours; not touching it"
+    local name; name=$(dscl . -read "/Users/$1" RealName 2>/dev/null) || name=""
+    grep -qF "$TEST_MARK" <<<"$name" || die "$1 exists and isn't ours; not touching it"
     return 0
   fi
   local id; id=$(free_uid) || die "no free uid in 900-949"
@@ -441,10 +445,11 @@ make_test_user() {
 
 phase_cleanup() {
   need_root cleanup
-  local u
+  local u name
   for u in "$PROBE" vhtest_cli; do
     dscl . -read "/Users/$u" RecordName >/dev/null 2>&1 || continue
-    dscl . -read "/Users/$u" RealName | grep -qF "$TEST_MARK" || { say "$u isn't ours; left alone"; continue; }
+    name=$(dscl . -read "/Users/$u" RealName 2>/dev/null) || name=""
+    grep -qF "$TEST_MARK" <<<"$name" || { say "$u isn't ours; left alone"; continue; }
     dseditgroup -o edit -d "$u" -t user _vaulthalla 2>/dev/null || true
     dscl . -delete "/Users/$u"
     say "removed test identity $u"

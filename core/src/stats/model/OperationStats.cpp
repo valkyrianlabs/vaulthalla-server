@@ -19,7 +19,7 @@ void OperationStats::finalize() {
 
     if (stalled > 0) {
         overallStatus = "critical";
-    } else if (failed > 0 || cancelledOperations24h > 0 || pendingOperations > 0 || inProgressOperations > 0 || activeShareUploads > 0) {
+    } else if (failed > 0) {  // pending and running work is normal
         overallStatus = "warning";
     } else {
         overallStatus = "healthy";

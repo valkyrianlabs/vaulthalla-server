@@ -25,11 +25,12 @@ const setSubscribed = (next: boolean) => {
   for (const listener of listeners) listener()
 }
 
-// Ask again: the findings and the severity rollup, wherever they are mounted.
+// Ask again: the findings, the severity rollup and the overview's readings, wherever they are mounted.
 const refresh = () =>
   Promise.all([
     queryClient.invalidateQueries({ queryKey: ['health.findings.list'] }),
     queryClient.invalidateQueries({ queryKey: ['stats.dashboard.severity'] }),
+    queryClient.invalidateQueries({ queryKey: ['stats.dashboard.overview'] }),
   ])
 
 const start = async () => {

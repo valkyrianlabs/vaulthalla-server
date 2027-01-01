@@ -81,7 +81,7 @@
   `SharingNotice` (`data-testid="sharing-disabled-notice"`) explains on link lists. The new-vault form seeds its S3
   strategy/conflict from the defaults unless the user changed them. The daemon enforces all of it; the UI only hides.
 - **Permissions (UI only):** `src/lib/permissions.ts` `useCan({superAdmin|permission|anyOf|prefix})` over the
-  session user's admin-role permission bits. Gate on the permission core checks: Health, the health dot and system
+  session user's admin-role permission bits. Gate on the permission core checks: Health, the health badge and system
   storage sizes use `STATS_VIEW` (`admin.stats.view`, core `ops::stats::canViewSystem`, #166); vault pages just ask
   for `stats.vault.*` and render the typed denial. `isAdminUser`/`useIsAdmin` mirror core `User::isAdmin()` and only
   remain inside `isSuperAdminUser` and the vault owner pickers. Nav items declare `requires`; pages render a typed denied state.
@@ -98,12 +98,14 @@
   warning, crossed circle for error) before the word for every status tone; `dot` only shows for accent and neutral, `icon`
   replaces the tone's own. `StatusChip` is the one-word health state (Healthy, Idle, Warning, Critical, Unknown;
   `healthState.ts` reads the backend's word, unknown when it doesn't know it). `Sparkline` (`sparklineShape.ts` has the
-  geometry) leaves gaps open, draws itself once and only takes series colours. `StatusChip` isn't used by a page yet.
+  geometry) leaves gaps open, draws itself once and only takes series colours. The health overview uses both.
   A message box is `Notice`, a single line of that kind `StatusLine` (both `components/ui/Notice.tsx`): never a tinted box or
   tinted text without its icon. A count in the top bar is `CountMark` (icon and figure beside the glyph, not over it).
 - **Motion:** durations `duration-instant|quick|base|slow|long` (80, 140, 220, 320, 620 ms) and `ease-enter|exit|snap`, from the
   custom properties in `globals.css`; a bare `transition-*` is quick and enters. Reduced motion stops every loop and all travel there and
   leaves 80 ms fades; a new looping animation needs its `--animate-*: none` in that block. `tests/e2e/shell-motion.spec.ts`.
+  `animate-live` is the one loop a page may have (it runs only while the readings really are live and the tab is visible); digits roll
+  (`health/overview/RollingText`) only when the server reports another value.
   What opens grows out of the control that called it (`animate-grow-in`), and a dialog goes back there (`shrink-out`; it reads the
   focused element while it mounts). Menus and popovers use Radix's origin. Sheets slide from their edge (`animate-slide-in|out`,
   `--from`). Exits are `<Leaves/>`, the last child of every surface and overlay (`components/ui/Leaves.tsx`): React and Radix let go at
@@ -127,7 +129,7 @@
   search box or ⌘ press. An action that opens a dialog navigates with a call the page takes with `useCalled(what => …)`.
   `tests/e2e/console-polish.spec.ts`.
 - **Shell:** `src/components/shell/*` — permission-filtered rail (collapsible; one `nav-marker` slides to the current entry), top bar (⌘K, health
-  dot from `stats.dashboard.severity` for `admin.stats.view`, Sync conflicts button, transfers, cost-alerts bell, user
+  badge from `stats.dashboard.severity` for `admin.stats.view`, Sync conflicts button, transfers, cost-alerts bell, user
   menu), session gate (reconnecting state, never
   an endless spinner), initial-password warning (`data-testid="initial-password-warning"`).
 - **Setup guide** (`/setup`, own route group `(setup)`: session gate and Step-up dialog, no sidebar; `features/setup`):
@@ -154,10 +156,37 @@
   line there. `model.ts` decides the next question and `shell/util/settingsChange.cpp` does the same for `vh setup change`:
   change both, their tests use the same cases. `settings.change.review` says what goes before `save`; undo ids are kept in memory,
   per user. Tests: `settings-change.spec.ts` (scripted, offline; `fixtures/settingsChange.json` is the server's list).
-- **Health findings** (#483, `features/health/findings`, details in `health-findings.md`): the top bar health dot counts
-  the unattended findings only; the Overview's "Needs attention" and "Silenced" lists carry each finding's state and,
-  for `can_manage` accounts, Acknowledge / Silence / Turn back on. The dot and every health view share one
-  `health.subscribe` (`push.ts`) and stop polling while it holds. `lib/hello.ts` `useHelloCapability` is the shared
+- **Health overview** (`features/health/OverviewPage.tsx`, `overview/`; what all Health pages read is in `state.tsx`, held by
+  `HealthShell`, whose header, tabs, inspector and explorer stay while the page changes): a header that says the server's state and folds into a
+  bar on scroll (`--p` on the element), up to three findings worst first, seven check rows, up to three pinned trends, a
+  folded "N silenced". `checks.ts` (pure, tested) turns one `stats.dashboard.overview` answer, the findings and
+  `trash.server.get`'s disk into the rows: severity is always the server's; its `info` reads Idle where nothing happened yet and
+  Healthy elsewhere, never Unknown (`cardState`, `statusMark` in `model.ts`). Findings about files on their way (sync, buckets)
+  are the Sync row's although the storage card raises them: a new such class goes into `SYNC_CLASSES`. All
+  sparklines, pins and the inspector's chart share one 24 h `stats.system.trends` read; `trends/series.ts` names the series and maps a card's metric to its
+  series. Pins are `{id: <series key>, variant: 'trend', order}` cards in the account's `dashboard.preferences` (`dashboard.home`); the
+  card layouts stored there before are ignored. A finding opens `Inspector.tsx` (lazy) beside the page, in the address as
+  `?finding=<class>`; `findings/evidence.ts` reads what capability `health.evidence` adds, loosely, and what isn't sent has no
+  heading. When the socket drops, the last readings stay, dimmed, and every state is Unknown. The header shows `uptime_seconds` (the
+  `system.health` card's, else `stats.system.health`'s) where the server sends it. Tests: `tests/e2e/health.spec.ts` (scripted, offline; `VAULTHALLA_E2E_SHOTS` keeps pictures).
+- **Health pages** (`RuntimePage.tsx` and its four siblings on `PartPage` in `components.tsx`): `pages.ts` (pure, tested) says which
+  checks a page is about, its figures (each with a unit and a window) and its sentence. The rest is in `Disclosure`s, whose bodies are
+  lazy chunks in `details/` and ask the server only while open; a link to a section's id opens it. The database left Storage:
+  `moved.ts` maps `/health/storage#database`, which core's remedies still say, to `/health/database`. No system series records the
+  disk's free space, so that figure has a meter.
+- **Trend explorer** (`trends/Explorer.tsx`, lazy; `address.ts`, `time.ts`, `moments.ts` pure, tested): any sparkline or trend opens it
+  as `?trend=<series key>&range=1h|7d|30d&with=<series key>`. One scale per chart (`TimeSeriesChart` takes one series); the second
+  metric has a chart of its own under the same crosshair. Marks come from `health.events.list` (capability `health.evidence`), which
+  the server audits per call: asked once per range when somebody opens the explorer, never polled. Without it, the open
+  findings' `opened_at` is marked.
+- **Living header** (`overview/LivingGate.tsx`, lazy after idle; `gateLight.ts` has the states and the shader): WebGL light over
+  `midnight-gate.webp`, whose ring position the shader knows: new art needs new numbers there. At most 30 pictures a second at
+  one pixel per CSS pixel; none while scrolling, folded, hidden, unreachable or under reduced motion (`data-living`). Tests of
+  all three: `tests/e2e/health-pages.spec.ts` (scripted, offline).
+- **Health findings** (#483, `features/health/findings`, details in `health-findings.md`): the top bar health badge counts
+  the unattended findings only; the overview's findings carry their state and, for `can_manage` accounts, Acknowledge /
+  Silence / Turn back on (`useFindingActions`, shared with the inspector). The badge and every health view share one
+  `health.subscribe` (`push.ts`) and stop polling the findings while it holds. `lib/hello.ts` `useHelloCapability` is the shared
   `meta.hello` capability read.
 - **Cost-alerts bell** (`features/cost/NotificationsBell.tsx`, super admins only): `pricing.notifications.list`
   `{limit: 8, include_acknowledged: false}` every 60 s (paused in hidden tabs). The badge count (capped "9+") and tone
@@ -531,7 +560,7 @@ Typed ws `recovery.*` / `vault.recovery.*` (`models/recovery.ts`, `RECOVERY_CODE
 
 `/login`, `/files/[vaultId]/[...path]`, `/shares`, `/vaults` (+ `/new`, `/[id]` tabs: overview, access, shares,
 sync, gateway, settings), `/users` (+ `/new`, `/[name]`), `/groups`, `/roles` (+ `/new?type=`, `/[type]/[id]`),
-`/credentials` (+ `/new`, `/[id]`), `/cost`, `/s3-gateway`, `/health` (+ runtime, filesystem, storage, activity),
+`/credentials` (+ `/new`, `/[id]`), `/cost`, `/s3-gateway`, `/health` (+ runtime, filesystem, storage, database, activity),
 `/notifications`, `/settings`, `/sync`, `/sync-conflicts`, `/account`, `/devices` (+ `/all`), `/linked-servers` (+ `/mirrors`,
 `/mirrors/[vaultId]`; super admins), `/share/[token]/[...path]` (public, no shell). Old URLs (`/fs`,
 `/dashboard/*`, `/api-keys/*`, `/pricing-budget`, `/operator-email`, `/users/add`, `/vaults/:id/edit|assign`,
@@ -601,7 +630,7 @@ wasm + wrapper emitted to `/_next/static/media` via `new URL(..., import.meta.ur
 
 ## Icons
 
-Vaulthalla's own line icons (24x24, built from the `vl-vh-icons` set) are committed under `web/src/icons/vh/` and
+Vaulthalla's own line icons (24x24, built from the `vaulthalla/icons` set) are committed under `web/src/icons/vh/` and
 exported from `src/components/ui/icons.ts`, the only file that imports SVGs. Many export names differ from the file name
 (`HouseIcon` is `home.svg`); newer ones follow it. Nothing is fetched at build time. The README beside the files says how
 to refresh them; `tools/contracts/test_web_icons_contract.py` keeps files and exports in step.

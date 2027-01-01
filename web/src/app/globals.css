@@ -219,6 +219,25 @@
     --animate-roll-in: roll-in var(--duration-slow) var(--curve-enter), tint 1.4s var(--curve-exit);
     --animate-draw: draw var(--duration-long) var(--curve-enter) both;
     --animate-shimmer: shimmer 1.6s linear infinite;
+    /* A figure that changed: the old digit leaves, the new one arrives from below (up) or above (down), and the whole
+       figure is cyan for a moment. */
+    --animate-digit-in-up: digit-in-up var(--duration-slow) var(--curve-enter);
+    --animate-digit-in-down: digit-in-down var(--duration-slow) var(--curve-enter);
+    --animate-digit-out-up: digit-out-up var(--duration-slow) var(--curve-enter);
+    --animate-digit-out-down: digit-out-down var(--duration-slow) var(--curve-enter);
+    --animate-changed: changed 1.4s ease-out;
+    /* The one loop a page may have: it is live right now. */
+    --animate-live: live 2.6s var(--curve-enter) infinite;
+
+    @keyframes digit-in-up { from { transform: translateY(100%); opacity: 0; } }
+    @keyframes digit-in-down { from { transform: translateY(-100%); opacity: 0; } }
+    @keyframes digit-out-up { from { opacity: 1; } to { transform: translateY(-100%); opacity: 0; } }
+    @keyframes digit-out-down { from { opacity: 1; } to { transform: translateY(100%); opacity: 0; } }
+    @keyframes changed { 0%, 25% { color: var(--accent-text); } }
+    @keyframes live {
+        0% { transform: scale(0.5); opacity: 0.7; }
+        70%, 100% { transform: scale(1.6); opacity: 0; }
+    }
 
     @keyframes fade-in {
         from { opacity: 0; }
@@ -373,6 +392,12 @@
             --animate-roll-in: none;
             --animate-draw: none;
             --animate-shimmer: none;
+            --animate-digit-in-up: none;
+            --animate-digit-in-down: none;
+            --animate-digit-out-up: none;
+            --animate-digit-out-down: none;
+            --animate-changed: none;
+            --animate-live: none;
             --animate-spin: none;
             --animate-ping: none;
             --animate-pulse: none;
@@ -423,6 +448,14 @@
 
 @utility tabular {
     font-variant-numeric: tabular-nums;
+}
+
+/* Words inside a chart, readable across its lines. */
+@utility chart-label {
+    paint-order: stroke;
+    stroke: var(--panel);
+    stroke-width: 3px;
+    stroke-linejoin: round;
 }
 
 @utility skeleton {

@@ -4605,6 +4605,7 @@
           ]
         },
         {
+          "description": "Blocks found in PostgreSQL's cache, of those asked for in the last 60 minutes. null: too few reads to say. Shown only; nothing is judged by it.",
           "name": "cache_hit_ratio",
           "required": true,
           "types": [
@@ -4629,6 +4630,7 @@
           ]
         },
         {
+          "description": "Since PostgreSQL's statistics were last reset; see deadlocks_24h.",
           "minimum": 0,
           "name": "deadlocks",
           "required": true,
@@ -4637,11 +4639,32 @@
           ]
         },
         {
+          "description": "Written to temporary files since PostgreSQL's statistics were last reset; see temp_bytes_24h.",
           "minimum": 0,
           "name": "temp_bytes",
           "required": true,
           "types": [
             "integer"
+          ]
+        },
+        {
+          "description": "In the last 24 hours, or since the first sample when that is more recent. null: no sample yet.",
+          "minimum": 0,
+          "name": "deadlocks_24h",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Written to temporary files in the last 24 hours, or since the first sample when that is more recent. null: no sample yet.",
+          "minimum": 0,
+          "name": "temp_bytes_24h",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
           ]
         },
         {
@@ -7361,10 +7384,37 @@
           ]
         },
         {
+          "description": "Since the daemon started; health goes by alertable_error_rate_60m.",
           "name": "alertable_error_rate",
           "required": true,
           "types": [
             "number"
+          ]
+        },
+        {
+          "description": "Operations in the last 60 minutes.",
+          "minimum": 0,
+          "name": "ops_60m",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "alertable_errors_60m",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "null under 100 operations in the last 60 minutes.",
+          "name": "alertable_error_rate_60m",
+          "required": true,
+          "types": [
+            "number",
+            "null"
           ]
         },
         {
@@ -36258,7 +36308,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "8ac41034900a111726ef0455e947d3799c87fed956d90038910fbf40612b4c07",
+  "models_hash": "dde479119794d8c96e7bbdb4b83061a9aadf93842d8dc0cdae236d9ad4efac35",
   "protocol": {
     "min": 1,
     "version": 1

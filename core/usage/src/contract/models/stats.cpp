@@ -300,9 +300,18 @@ std::vector<WsModel> statsSystemModels() {
         {boolean("connected"), str("status"), statsNullable(str("error")), statsNullable(str("database_name")),
          statsUint("db_size_bytes"), statsUint("connections_active"), statsUint("connections_idle"),
          statsUint("connections_idle_in_transaction"), statsUint("connections_total"),
-         statsNullable(statsUint("connections_max")), statsNullable(number("cache_hit_ratio")),
-         boolean("pg_stat_statements_enabled"), statsNullable(statsUint("slow_query_count")), statsUint("deadlocks"),
-         statsUint("temp_bytes"),
+         statsNullable(statsUint("connections_max")), statsNullable(number("cache_hit_ratio"))
+             .desc("Blocks found in PostgreSQL's cache, of those asked for in the last 60 minutes. null: too few reads "
+                   "to say. Shown only; nothing is judged by it."),
+         boolean("pg_stat_statements_enabled"), statsNullable(statsUint("slow_query_count")),
+         statsUint("deadlocks", "Since PostgreSQL's statistics were last reset; see deadlocks_24h."),
+         statsUint("temp_bytes", "Written to temporary files since PostgreSQL's statistics were last reset; see "
+                                 "temp_bytes_24h."),
+         statsNullable(statsUint("deadlocks_24h"))
+             .desc("In the last 24 hours, or since the first sample when that is more recent. null: no sample yet."),
+         statsNullable(statsUint("temp_bytes_24h"))
+             .desc("Written to temporary files in the last 24 hours, or since the first sample when that is more recent. "
+                   "null: no sample yet."),
          statsNullable(statsUint("oldest_transaction_age_seconds"))
              .desc("null while connected means no other transaction is open; when disconnected, not measured."),
          objectArray("largest_tables", "",
@@ -325,7 +334,10 @@ std::vector<WsModel> statsSystemModels() {
         "FUSE operation counters (core/src/stats/model/FuseStats.cpp to_json).",
         {statsUint("total_ops"), statsUint("total_successes"), statsUint("total_errors"), statsUint("expected_errors"),
          statsUint("alertable_errors"), number("error_rate"), number("expected_error_rate"),
-         number("alertable_error_rate"), statsUint("read_bytes"), statsUint("write_bytes"),
+         number("alertable_error_rate").desc("Since the daemon started; health goes by alertable_error_rate_60m."),
+         statsUint("ops_60m", "Operations in the last 60 minutes."), statsUint("alertable_errors_60m"),
+         statsNullable(number("alertable_error_rate_60m")).desc("null under 100 operations in the last 60 minutes."),
+         statsUint("read_bytes"), statsUint("write_bytes"),
          statsUint("open_handles_current"), statsUint("open_handles_peak"),
          objectArray("ops", "",
                      {str("op"), statsUint("count"), statsUint("successes"), statsUint("errors"),

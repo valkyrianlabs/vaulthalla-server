@@ -10,13 +10,22 @@ const listClass = 'flex max-w-full gap-1 slide-strip scroll-edges-x overflow-x-a
 const tabClass =
   '-mb-px inline-flex h-10 shrink-0 items-center gap-2 border-b-2 border-transparent px-3 text-sm text-fg-subtle transition-colors hover:text-fg data-[state=active]:slide-chosen data-[state=active]:text-fg aria-[current=page]:slide-chosen aria-[current=page]:text-fg not-supports-[anchor-scope:--chosen]:data-[state=active]:border-accent not-supports-[anchor-scope:--chosen]:aria-[current=page]:border-accent [&_svg]:size-4'
 
-// On a narrow screen the open tab is brought into view: a page opened by its address would show the start of the strip.
+// On a phone the strip is wider than the window: the open tab is never the one that is cut off.
 const useOpenTabInView = (open: unknown) => {
   const strip = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    const list = strip.current
-    const tab = list?.querySelector<HTMLElement>('[aria-current=page],[data-state=active]')
-    if (list && tab) list.scrollLeft += tab.getBoundingClientRect().left - list.getBoundingClientRect().left - (list.clientWidth - tab.offsetWidth) / 2
+    const row = strip.current
+    if (!row) return
+    const show = () => {
+      const tab = row.querySelector<HTMLElement>('[aria-current=page],[data-state=active]')
+      if (!tab) return
+      const [r, t] = [row.getBoundingClientRect(), tab.getBoundingClientRect()]
+      if (t.left < r.left || t.right > r.right) row.scrollLeft += t.left - r.left - (r.width - t.width) / 2
+    }
+    // Its first report comes at once, later ones when the window turns or shrinks.
+    const resized = new ResizeObserver(show)
+    resized.observe(row)
+    return () => resized.disconnect()
   }, [open])
   return strip
 }
