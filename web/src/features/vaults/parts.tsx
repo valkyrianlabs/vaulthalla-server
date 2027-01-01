@@ -3,6 +3,7 @@
 import React from 'react'
 import { cn } from '@/util/cn'
 import { SeverityBadge } from '@/components/ui/Badge'
+import { useUnreachable } from '@/components/shell/ConnectionIndicator'
 import { Meter } from '@/components/ui/Stat'
 import { RollingText } from '@/components/ui/RollingText'
 import { CloudIcon, HardDriveIcon } from '@/components/ui/icons'
@@ -46,11 +47,15 @@ export const VaultGlyph = ({ type, className }: { type: string; className?: stri
 }
 
 // What the server says of a vault's storage, called that: a vault whose syncs all fail can have healthy storage.
-export const StorageStatus = ({ status }: { status: string }) => (
-  <span title="Whether the vault’s files can be read and written here. Its syncs have a status of their own.">
-    <SeverityBadge severity={status} label={`Storage ${status.replaceAll('_', ' ')}`} />
-  </span>
-)
+// Without the server nobody knows.
+export const StorageStatus = ({ status }: { status: string }) => {
+  const away = useUnreachable()
+  return (
+    <span title="Whether the vault’s files can be read and written here. Its syncs have a status of their own.">
+      <SeverityBadge severity={away ? null : status} label={`Storage ${away ? 'unknown' : status.replaceAll('_', ' ')}`} />
+    </span>
+  )
+}
 
 // Used bytes against the quota. Quota 0 means unlimited: the bar is omitted rather than drawn against nothing.
 export const UsageCell = ({ used, quota, className }: { used: number | null | undefined; quota: number | null | undefined; className?: string }) => {

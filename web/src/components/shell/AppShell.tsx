@@ -13,7 +13,8 @@ import { BarsIcon, ChevronLeftIcon, MagnifyingGlassIcon } from '@/components/ui/
 import { Kbd } from '@/components/ui/Badge'
 import dynamic from 'next/dynamic'
 import { loadPalette, rememberPlace, useCommandPalette } from '@/components/shell/commandPaletteStore'
-import { useHelloCapability } from '@/lib/hello'
+import { useHello, useHelloCapability } from '@/lib/hello'
+import { useSyncSignal } from '@/components/shell/syncSignal'
 import { useCan } from '@/lib/permissions'
 import { MOD_KEY } from '@/lib/platform'
 import { useVisibleNav } from '@/components/shell/useVisibleNav'
@@ -295,7 +296,12 @@ const PaletteMount = () => {
   return mounted ? <CommandPalette /> : null
 }
 
-const SyncMount = () => (useHelloCapability('sync.progress') ? <NavSync /> : null)
+const SyncMount = () => {
+  const capable = useHello().data?.capabilities.includes('sync.progress')
+  // An older server than the one that was here last.
+  useEffect(() => void (capable === false && useSyncSignal.setState({ any: false })), [capable])
+  return capable ? <NavSync /> : null
+}
 
 // Says what became of downloads of this account's links and gifts.
 const TransferNotices = dynamic(() => import('@/features/transfers/TransferNotices').then(m => m.TransferNotices), { ssr: false })

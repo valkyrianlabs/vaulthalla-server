@@ -151,6 +151,43 @@ for (const [width, height] of [[390, 844], [768, 1024]] as const)
     }
   })
 
+test('long names of a vault and of a folder are read whole, beside or above the buttons', async ({ page }) => {
+  const name = 'Wedding of Alexandra and Maximilian, raw footage and the edited reels 2026'
+  const directory = 'Ceremony, second camera (before the color correction), originals'
+  const also = answers()
+  const { vaults } = also['storage.vault.list'] as { vaults: Record<string, unknown>[] }
+  const long = { ...vaults.find(v => v.id === 6)!, name, description: 'Everything from the two cameras, the drone and the phones, before and after the edit' }
+  also['storage.vault.list'] = { vaults: vaults.map(v => (v.id === 6 ? long : v)) }
+  also['storage.vault.get'] = { vault: { ...(also['storage.vault.get'] as { vault: object }).vault, ...long } }
+  await start(page, 'all', { also, capabilities: CAPABILITIES, vaults: (also['storage.vault.list'] as { vaults: never[] }).vaults }, '/vaults/6')
+  for (const [width, height] of [[390, 844], [768, 1024]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto('/vaults/6')
+    const heading = page.getByRole('heading', { level: 1, name })
+    await expect(heading).toBeVisible()
+    expect((await heading.boundingBox())!.width, `the name at ${width}`).toBeGreaterThan(230)
+    await expect(async () => expect(await wrong(page)).toEqual([])).toPass({ timeout: 2500 })
+    await page.goto(`/files/6/${encodeURIComponent(directory)}`)
+    await expect(page.getByRole('navigation', { name: 'Folder path' }).getByRole('button', { name: directory })).toBeVisible()
+    await expect(async () => expect(await wrong(page)).toEqual([])).toPass({ timeout: 2500 })
+  }
+})
+
+test('one event with a long word leaves the audit trail who did what', async ({ page }) => {
+  const also = answers()
+  const trail = also['audit.list'] as { events: Record<string, unknown>[] }
+  const word = 'Hochzeitsfotografie'.repeat(5)
+  also['audit.list'] = { ...trail, events: trail.events.map((e, i) => (i ? e : { ...e, message: `admin changed vault '${word}' (8)` })) }
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await start(page, 'all', { also, capabilities: CAPABILITIES }, '/audit')
+  await expect(page.locator('tbody tr').first()).toBeVisible()
+  await page.waitForTimeout(300)
+  for (const name of ['Action', 'Actor', 'Event']) await expect(page.getByRole('columnheader', { name, exact: true })).toBeVisible({ timeout: 2000 })
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await expect(page.getByRole('columnheader', { name: 'Event', exact: true })).toBeVisible()
+  await expect(async () => expect(await wrong(page)).toEqual([])).toPass({ timeout: 2500 })
+})
+
 test('what a phone can do with ticked files fits beside them', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await signIn(page)

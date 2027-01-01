@@ -140,7 +140,8 @@ const VaultHeader = ({ vault, trouble }: { vault: VaultDetail; trouble: Trouble 
 
   return (
     <header className="flex flex-wrap items-start gap-x-6 gap-y-4">
-      <div className="flex min-w-0 flex-1 items-start gap-4">
+      {/* Too little room for a long name beside the buttons, and they go below it. */}
+      <div className="flex min-w-0 grow basis-[min(100%,20rem)] items-start gap-4">
         <VaultGlyph type={vault.type} className="mt-0.5 size-12 rounded-card [&_svg]:size-5" />
         <div className="min-w-0">
           <h1 className="truncate text-2xl font-semibold tracking-tight text-fg">{vault.name}</h1>

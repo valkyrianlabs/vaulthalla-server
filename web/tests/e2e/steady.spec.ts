@@ -78,6 +78,47 @@ test('the findings stay while the server is away, marked as old, and nothing pla
   expect((await checks.boundingBox())!.y).toBeCloseTo(before, 0)
 })
 
+test('while the server is away nobody claims that the storage is healthy', async ({ page }) => {
+  const { stop } = await start(page, ADMIN, { findings: [], vaults: [vault(6, 'Documents')] }, '/vaults')
+  await expect(row(page, 'Documents')).toContainText('Storage healthy')
+  stop()
+  await expect(row(page, 'Documents')).toContainText('Storage unknown')
+  await shot(page, 'vaults-away')
+})
+
+test('the Sync entry stands in the sidebar as the page is drawn, and moves nothing there when the server answers', async ({ page }) => {
+  const progress = { now: NOW, vaults: [{ vault_id: 4, vault_name: 'Photos', interval: 300, enabled: true, remotes: [] }] }
+  const all: Record<string, unknown> = { ...COST, 'meta.hello': hello(['sync.progress']), 'sync.progress.subscribe': progress }
+  await answerAll(page, all, { 'sync.progress.subscribe': 900 })
+  const nav = page.getByRole('navigation', { name: 'Main' })
+  const sync = nav.getByRole('link', { name: 'Sync', exact: true })
+  const below = nav.getByRole('link', { name: 'Devices' })
+  await page.goto('/shares')
+  await expect(sync).toBeVisible()
+  const top = (await below.boundingBox())!.y
+  await page.reload()
+  await expect(below).toBeVisible()
+  await page.waitForTimeout(400)
+  expect((await below.boundingBox())!.y).toBeCloseTo(top, 0)
+  await expect(sync).toBeVisible()
+  // The last vault with a bucket is gone: the entry goes, and isn't there the next time.
+  all['sync.progress.subscribe'] = { now: NOW, vaults: [] }
+  await page.reload()
+  await expect(sync).toHaveCount(0)
+  await page.reload()
+  await expect(below).toBeVisible()
+  await expect(sync).toHaveCount(0)
+})
+
+test('a gateway that is turned off is off, and not starting', async ({ page }) => {
+  const off = { running: true, configured: false, ready: false, host: '127.0.0.1', port: 39000, active_sessions: 0, total_requests: 0, failed_requests: 0 }
+  await start(page, 'all', { also: { 's3.gateway.status': { status: off }, 's3.gateway.credentials.list': { credentials: [] }, 's3.gateway.buckets.list': { buckets: [] } } }, '/s3-gateway')
+  await expect(page.getByText('The gateway is off.')).toBeVisible()
+  await expect(page.getByText('Off', { exact: true })).toBeVisible()
+  await expect(page.getByText('Starting')).toHaveCount(0)
+  await shot(page, 'gateway-off')
+})
+
 // --- nothing moves while a page loads
 
 interface Shift {
@@ -241,6 +282,17 @@ test('an open folder shows what was written through the mount, and keeps its pla
   expect(lit).toEqual([expect.stringContaining('File 21b.txt')])
   expect(arrived).toEqual([])
 
+  // What comes above the screen doesn't push down what is being read.
+  const standing = (await row('File 20.txt').boundingBox())!.y
+  world.files = [...world.files, entry(97, 'File 10a.txt'), entry(98, 'File 10b.txt')]
+  changed()
+  await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 8_000 }).toBe(504)
+  expect((await row('File 20.txt').boundingBox())!.y).toBeCloseTo(standing, 0)
+  world.files = world.files.filter(f => f.id < 97 || f.id === 99)
+  changed()
+  await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 8_000 }).toBe(400)
+  expect((await row('File 20.txt').boundingBox())!.y).toBeCloseTo(standing, 0)
+
   // In a hidden tab nothing is read; what was missed is read on the way back.
   await hide(page, true)
   const resting = count(sent, 'fs.dir.list')
@@ -250,6 +302,19 @@ test('an open folder shows what was written through the mount, and keeps its pla
   expect(count(sent, 'fs.dir.list')).toBe(resting)
   await hide(page, false)
   await expect.poll(() => count(sent, 'fs.dir.list')).toBe(resting + 1)
+})
+
+test('a selected file that is deleted elsewhere leaves nothing selected', async ({ page }) => {
+  const { world, changed } = await folder(page, true)
+  const all = page.getByRole('checkbox', { name: 'Select all' })
+  await page.getByRole('option').filter({ hasText: 'File 11.txt' }).click({ position: { x: 600, y: 20 } })
+  const some = () => all.evaluate((el: HTMLInputElement) => el.indeterminate)
+  await expect.poll(some).toBe(true)
+  world.files = world.files.filter(f => f.name !== 'File 11.txt')
+  changed()
+  await expect(page.getByRole('option').filter({ hasText: 'File 11.txt' })).toHaveCount(0, { timeout: 8_000 })
+  await expect.poll(some).toBe(false)
+  await expect(all).not.toBeChecked()
 })
 
 test('where the server tells of no changes, the folder is read again now and then', async ({ page }) => {

@@ -31,8 +31,9 @@ bash $D/down.sh $T $S && rm -rf "$S"             # $S holds a signed-in session 
 ```
 
 That account is an admin. The settings and notifications pages are for a super admin: set a password for the instance's built-in one with
-`/tmp/vhi_console/vh-admin setup set-super-admin-password` (it asks at the terminal), enroll a second factor with
-`tools/e2e/enroll_totp.py`, and name `admin` in `$S/cred.env`.
+`VAULTHALLA_CLI_SOCKET=/tmp/vhi_console/cli.sock /tmp/vhi_console/bin/vaulthalla-cli setup set-super-admin-password` (it asks at the
+terminal, which `vh-admin` refuses to), enroll a second factor with `tools/e2e/enroll_totp.py`, and name `admin` in a `cred.env` of its
+own directory, for `walk.mjs`.
 
 | Script | What it makes |
 |---|---|

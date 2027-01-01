@@ -1,0 +1,6 @@
+- Fix: console: an open folder keeps the visible files in place when others come or go above them, and a selected file deleted elsewhere is not counted
+- Fix: console: a vault's storage is "unknown" while the server can't be reached
+- Fix: console: the sidebar's Sync entry is remembered per account, so it doesn't push the entries below it down while a page loads
+- Fix: console: the names of a vault and of the open folder are not cut or squeezed on a phone or an upright tablet
+- Fix: console: the S3 gateway says "Off" when it is turned off in the settings, not "Starting"
+- Fix: console: an event with a long word wraps in the audit trail instead of folding away the Action, Actor and Event columns
