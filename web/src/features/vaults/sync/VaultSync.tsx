@@ -79,7 +79,8 @@ export const VaultSync = () => {
   return (
     <>
       {settled && !quiet ? <Places /> : null}
-      <div hidden={!settled || !quiet} aria-busy={!quiet}>
+      {/* Out of sight, but laid out: what opens and closes in there needs to know how high it is. */}
+      <div className={settled && quiet ? undefined : 'invisible h-0 overflow-hidden'} aria-busy={!quiet}>
         <Panels />
       </div>
     </>

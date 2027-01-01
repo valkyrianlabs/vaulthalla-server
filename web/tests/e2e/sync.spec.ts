@@ -393,6 +393,7 @@ test('the copies are read again when a round ends, and its card leaves no gap', 
   await page.goto(`/vaults/${ID}/sync`)
   await expect(page.getByTestId('sync-copies')).toContainText('808 of 840 files')
   const copies = page.getByTestId('sync-copies')
+  await expect(copies).toBeVisible()
   const before = (await copies.boundingBox())!.y
   const first = count(sent, 'sync.parity.get')
   // The card that comes makes its room, it doesn't push the page down at once: the copies are seen on their way.

@@ -207,7 +207,7 @@
   refused. The sync row also reads `troubles.ts`, which every account may see. Findings are those with the vault among their `subjects`. Every
   other figure is in a row's details (`CheckPanel.tsx`, lazy); charts are behind the Trends fold (`VaultTrends.tsx`, lazy, `#trends`).
 - **Nothing moves while a vault's page loads:** the header grows as its answers come, so what is below it is put down two animation frames
-  after it stands (`overview/settled.ts`); the Sync tab's panels mount out of sight and appear together (`sync/quiet.ts`). Both wait at
+  after it stands (`overview/settled.ts`); the Sync tab's panels mount out of sight (laid out, so that what unfolds knows its height) and appear together (`sync/quiet.ts`). Both wait at
   most 1.5-2 s. Measured by `tests/e2e/vault-quiet.spec.ts` (below 0.02).
 - **Around this time**: what `health.events.list` tells of a stretch of time is `trends/Happened.tsx`, below a trend and, for the hour before
   a finding opened, in its details. The server audits the read: asked once, never polled.
