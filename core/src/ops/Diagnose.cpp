@@ -6,6 +6,7 @@
 #include "db/query/health/FindingEvent.hpp"
 #include "db/query/sync/Event.hpp"
 #include "db/query/vault/Vault.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "ops/Audit.hpp"
 #include "ops/Config.hpp"
@@ -42,7 +43,7 @@ struct DiagHistory {
 };
 
 std::optional<std::uint64_t> diagKeyOf(const std::string& details) {
-    const auto j = nlohmann::json::parse(details, nullptr, false);
+    const auto j = vh::bounded_json::tryParse(details);
     const auto it = j.is_object() ? j.find("api_key_id") : j.end();
     return it != j.end() && it->is_number_unsigned() ? std::optional(it->get<std::uint64_t>()) : std::nullopt;
 }
