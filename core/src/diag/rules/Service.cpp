@@ -104,7 +104,7 @@ Hands serverHands() {
             },
             .restart = [](const vault::model::RemoteRef remote) {
                 const auto& controller = runtime::Deps::get().syncController;
-                return controller && controller->restart(remote) != sync::Controller::RunNowResult::NoTask;
+                return controller && controller->restartPass(remote) != sync::Controller::RunNowResult::NoTask;
             },
             .claimable = [](const Rule& rule, const Trouble& t) { return Store::claimable(rule, t); },
             .claim = [](const Rule& rule, const Trouble& t) { return Store::claim(rule, t); },

@@ -166,7 +166,7 @@ TEST_F(SyncWriteScheduling, ARestartEndsThePassThatRunsAndNoOther) {
     } const none;
     const auto stuck = addVault(1);
     const auto other = addVault(2);
-    EXPECT_EQ(controller.restart({.vault_id = 1}), Controller::RunNowResult::NoTask) << "none runs";
+    EXPECT_EQ(controller.restartPass({.vault_id = 1}), Controller::RunNowResult::NoTask) << "none runs";
     EXPECT_FALSE(stuck->isInterrupted());
 
     for (const auto& task : {stuck, other}) {
@@ -180,7 +180,7 @@ TEST_F(SyncWriteScheduling, ARestartEndsThePassThatRunsAndNoOther) {
     EXPECT_FALSE(controller.tellsProgress({.vault_id = 1})) << "a key rotation may take hours without a word";
     stuck->quietWork_ = false;
 
-    (void)controller.restart({.vault_id = 1});   // no engine is loaded here, so there is no next task to make
+    (void)controller.restartPass({.vault_id = 1});   // no engine is loaded here, so there is no next task to make
     EXPECT_TRUE(stuck->isInterrupted());
     ASSERT_TRUE(stuck->stopped());
     EXPECT_EQ(stuck->stopped()->reason, StopReason::Restarted);

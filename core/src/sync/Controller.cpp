@@ -186,7 +186,7 @@ bool Controller::tellsProgress(const vault::model::RemoteRef remote) const {
     });
 }
 
-Controller::RunNowResult Controller::restart(const vault::model::RemoteRef remote, const uint8_t trigger) {
+Controller::RunNowResult Controller::restartPass(const vault::model::RemoteRef remote, const uint8_t trigger) {
     {
         std::scoped_lock lock(scheduleMutex_);
         bool any = false;

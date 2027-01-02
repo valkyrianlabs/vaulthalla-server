@@ -128,7 +128,7 @@ vaulthalla/desktop#75; server issues #482, #483).
   that list. Tests: `SyncFindingsDbTest.*`.
 - **`system.storage.sync_stands_still`** (card `system.storage`, warning, notifies): a run without a sign of life for an hour
   (`rules::standingStill`, `addSyncStandsStillFinding`), only while it runs in this process at work that beats: `Local::quietWork` (key
-  rotation, trash, at-rest repair) may be silent for hours. Offers `restart_sync` (`sync::Controller::restart`, `StopReason::Restarted`).
+  rotation, trash, at-rest repair) may be silent for hours. Offers `restart_sync` (`sync::Controller::restartPass`, `StopReason::Restarted`).
 - **`system.storage.bucket_ahead`** (card `system.storage`, error, notifies, remedy Health › Storage): one per node, naming the
   vaults whose bucket holds a newer state than this server remembers, and apart those whose bucket changed while it only
   watched (`db::query::vault::RemoteAhead::waiting`, `addBucketAheadFinding`; `design/sync/restored-server.md`). Cleared by
