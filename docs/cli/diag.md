@@ -41,7 +41,7 @@ How to go about it, who may run what, and what the log's redaction does: [Findin
 | `logs` |  | `log` | read | The end of the server's log, redacted. |
 | `config` |  |  | read | The settings of `config.yaml` that aren't at their defaults, and what the default is. |
 | `rules` |  |  | read | The causes this server knows a fix for: what it does by itself, what it offers, which are switched off, and how often each was applied and helped. |
-| `fix` | `<class\|run>` |  | destructive | Apply the fix that is offered for a finding or for a sync that failed. |
+| `fix` | `<about>` |  | destructive | Apply the fix that is offered for a finding or for a sync that failed. |
 
 ::docs-table[vh diag]{kind="options" from="cli:diag" complete}
 | Option | Aliases | Type | Default | Summary |
