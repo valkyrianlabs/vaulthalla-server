@@ -317,6 +317,7 @@ void Service::shutdown() noexcept {
         if (listener_) listener_->close();
         listener_.reset();
         bound_.clear();
+        error_.reset();   // it was about a listener this service wanted: a stopped one wants none
         if (ioc_) {
             closeAllDeviceListenerSessions();  // HTTP connections end with their principals
             std::this_thread::sleep_for(kCloseGrace);

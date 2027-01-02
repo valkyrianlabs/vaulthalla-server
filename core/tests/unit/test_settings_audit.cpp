@@ -13,6 +13,7 @@
 #include "ops/Error.hpp"
 #include "protocols/ws/LogRedaction.hpp"
 #include "rbac/role/Admin.hpp"
+#include "runtime/Deps.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -29,6 +30,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vh::test_settings_audit {
@@ -264,6 +266,8 @@ protected:
         previousBacking = paths::backingPath;
         paths::backingPath = root / "state";
         previous = config::Registry::get();
+        // No stored secrets: with the SES keys an earlier suite left there, a change of email.ses.auth also clears them, and tells it.
+        previousSecrets = std::exchange(runtime::Deps::get().secretsManager, nullptr);
         start();
         notifications::account::setSinkForTesting([](const auto&) {});
         ops_config::setGatewayRestartForTesting([this] { ++gatewayRestarts; });
@@ -278,6 +282,7 @@ protected:
         paths::configPath = previousPath;
         paths::backingPath = previousBacking;
         config::Registry::set(previous);
+        runtime::Deps::get().secretsManager = previousSecrets;
         fs::remove_all(root);
     }
     // A daemon that has just read its file: a small one, so that a save is quick.
@@ -303,6 +308,7 @@ protected:
     ops::Actor admin = test::identities::detachedUser(9301, "settings_admin", std::make_shared<rbac::role::Admin>(rbac::role::Admin::SuperAdmin()));
     fs::path root, previousPath, previousBacking;
     Config previous;
+    decltype(runtime::Deps::secretsManager) previousSecrets;
     int gatewayRestarts = 0;
     std::ostringstream lines;
     spdlog::sink_ptr sink;
