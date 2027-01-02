@@ -4,8 +4,7 @@
 import type { WsModels } from '@/util/generated/wsContract'
 import type { Tone } from '../../../lib/tone.ts'
 import { formatBytes, formatDate, formatInt, formatRelative, formatTime } from '../../../lib/format.ts'
-import { plainError } from '../../../lib/plainError.ts'
-import { stopText } from '../sync/runs/stopText.ts'
+import { whyText } from '../sync/runs/stopText.ts'
 
 export type VaultProgress = WsModels['SyncVaultProgress']
 export type RemoteProgress = WsModels['SyncRemoteProgress']
@@ -218,8 +217,9 @@ export const lastFullSync = (copy: RemoteParity, now = Date.now()) =>
 export const lastFailure = (remote: RemoteProgress | undefined): string | null => {
   const last = remote?.last
   if (!last || showsRound(remote.running) || (last.status !== 'error' && last.status !== 'stalled') || last.failed.files) return null
-  if (last.status === 'stalled') return last.reason ? `The last round stopped early: ${stopText(last.reason)}` : 'The last round stopped early.'
-  return last.reason ? `The last round failed: ${plainError(last.reason)}` : 'The last round failed.'
+  const what = last.status === 'stalled' ? 'The last round stopped early' : 'The last round failed'
+  const why = whyText(last.failure, last.reason)
+  return why ? `${what}: ${why}` : `${what}.`
 }
 
 // What somebody else did in the bucket, and what became of it.

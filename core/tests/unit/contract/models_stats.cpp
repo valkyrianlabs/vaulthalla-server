@@ -62,6 +62,9 @@ std::shared_ptr<syncm::Event> fullSyncEvent() {
     e->stall_reason = "slow";
     e->error_code = "e1";
     e->error_message = "boom";
+    e->failure = diag::failure({.code = diag::Code::S3AccessDenied, .upstream = diag::upstream(403, "AccessDenied", "4TX9")},
+                               diag::Stage::Upload, "boom");
+    diag::addTo(e->failed_operations, "upload", *e->failure);
     e->num_ops_total = 10;
     e->s3_estimated_cost = "0.01";
     e->s3_estimated_cost_currency = "USD";
@@ -223,6 +226,7 @@ void checkSystemStats(vh::test::contract_models::Checker& c) {
     ops.recentOperationErrors.push_back({.source = "operation", .id = "812", .operation = "move", .status = "error", .target = "t",
                                          .path = "/a", .error = "boom", .occurredAt = 1700000000});
     ops.recentOperationErrors.push_back({});
+    ops.recentOperationErrors.back().failure = diag::failure({.code = diag::Code::DiskFull}, diag::Stage::Transfer, "No space left on device");
     ops.finalize();
     c.check(json(ops), "OperationStats", "vault operation stats");
     c.check(json(sm::OperationStats{}), "OperationStats", "system operation stats");
@@ -265,7 +269,9 @@ void checkSystemStats(vh::test::contract_models::Checker& c) {
 
     const json run = ops::stats::syncRunJson({.id = 9, .run_uuid = "u", .remote_id = 4, .status = "error", .trigger = "manual",
                                               .started_at = 1700000000, .ended_at = 1700000060, .heartbeat_at = 1700000050,
-                                              .error_code = "AccessDenied", .error_message = "no", .stall_reason = "budget", .remote_name = "b2",
+                                              .error_code = "AccessDenied", .error_message = "no", .stall_reason = "budget",
+                                              .failure = diag::failure({.code = diag::Code::NetDns}, diag::Stage::Listing, "no"),
+                                              .failed_operations = {{.operation = "upload", .count = 2}}, .remote_name = "b2",
                                               .bucket = "photos-b2"});
     c.check(run, "SyncRun", "a failed run");
     const json running = ops::stats::syncRunJson({.id = 10, .run_uuid = "v", .status = "running", .trigger = "schedule",

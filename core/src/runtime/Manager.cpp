@@ -2,6 +2,7 @@
 
 #include "concurrency/AsyncService.hpp"
 #include "db/Janitor.hpp"
+#include "diag/rules/Service.hpp"
 #include "fuse/Service.hpp"
 #include "identities/Manager.hpp"
 #include "log/Registry.hpp"
@@ -63,6 +64,7 @@ constexpr std::array kBaseStartOrder{
     "SyncController",
     "UpstreamEventService",
     "DBJanitor",
+    "FixService",
     "MirrorSequencer",
     "VaultRetentionService",
     "FormatConversionService",
@@ -124,6 +126,7 @@ constexpr std::array kBaseStopOrder{
     "FormatConversionService",
     "VaultRetentionService",
     "MirrorSequencer",
+    "FixService",
     "DBJanitor",
     "MirrorAccessWatcher",
     "IdentityWatcher",
@@ -173,6 +176,7 @@ Manager::Manager()
     services_["ConnectionLifecycleManager"] = connectionLifecycleManager;
     services_["LogRotationService"] = logRotationService;
     services_["DBJanitor"] = dbSweeperService;
+    services_["FixService"] = vh::diag::rules::Service::instance();
     services_["IdentityWatcher"] = identityWatcher;
     services_["VaultRetentionService"] = vaultRetentionService;
     services_["FormatConversionService"] = formatConversionService;

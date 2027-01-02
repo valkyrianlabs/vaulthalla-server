@@ -413,7 +413,7 @@ std::string whyNoRoomForSync(const storage::Engine& engine) {
 }
 
 void requireRoomForSync(const storage::Engine& engine) {
-    if (auto why = whyNoRoomForSync(engine); !why.empty()) throw sync::model::SyncStalled(why);
+    if (auto why = whyNoRoomForSync(engine); !why.empty()) throw sync::model::SyncStalled(why, {.code = diag::Code::DiskFull, .stage = diag::Stage::LocalWrite});
 }
 
 uintmax_t makeRoom(const storage::Engine& engine, const uintmax_t needed) {

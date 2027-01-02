@@ -261,11 +261,12 @@ void syncSoon(const uint32_t vaultId) {
 }
 
 void finishOperation(const std::shared_ptr<SyncOperation>& operation, const SyncOperation::Status status,
-                     const std::optional<std::string>& error = std::nullopt) noexcept {
+                     const std::optional<diag::Failure>& failure = std::nullopt) noexcept {
     if (!operation || operation->id == 0) return;
 
     try {
-        vh::db::query::sync::Operation::markOperationStatus(operation->id, status, error);
+        vh::db::query::sync::Operation::markOperationStatus(operation->id, status,
+                                                               failure ? std::optional(failure->detail) : std::nullopt, failure);
     } catch (const std::exception& e) {
         vh::log::Registry::fs()->warn("[ops::fs] Failed to finish filesystem operation stat {}: {}", operation->id,
                                       e.what());
@@ -442,7 +443,7 @@ void transfer(const Actor& actor, const uint32_t vaultId, const std::filesystem:
         finishOperation(operation, SyncOperation::Status::Success);
         auditFs(actor, engine, isMove ? "fs.move" : "fs.rename", isMove ? "moved" : "renamed", entryId);
     } catch (const std::exception& e) {
-        finishOperation(operation, SyncOperation::Status::Failed, e.what());
+        finishOperation(operation, SyncOperation::Status::Failed, diag::failureOf(e, diag::Stage::Transfer));
         rethrowTransferRefusal(engine, from, to, e);
     }
     syncSoon(vaultId);
@@ -508,7 +509,7 @@ void copy(const Actor& actor, const uint32_t vaultId, const std::filesystem::pat
         auditFs(actor, engine, "fs.copy", "copied", entryIdAt(engine, from),
                 {{"copy_entry_id", entryIdAt(engine, to).value_or(0)}});
     } catch (const std::exception& e) {
-        finishOperation(operation, SyncOperation::Status::Failed, e.what());
+        finishOperation(operation, SyncOperation::Status::Failed, diag::failureOf(e, diag::Stage::Transfer));
         rethrowTransferRefusal(engine, from, to, e);
     }
     syncSoon(vaultId);

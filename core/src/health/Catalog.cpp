@@ -296,6 +296,15 @@ std::vector<FindingClass> build() {
              .tries = {"Read the reason named with the vault.",
                        "If it is the request limit, raise it, or let several syncs work through what waits.",
                        "Else repair what the reason names: the next sync goes on where this one stopped."}}),
+        // A run without a stop reason whose silence means something (sync::Controller::tellsProgress).
+        cls("system.storage.sync_stands_still", "system.storage", "A sync stands still", "warning", true,
+            {open("Open storage", kStorage), shell("sync", "See the vault's syncs", "vh vault sync runs <vault>"),
+             shell("fix", "End it and start the next one", "vh diag fix system.storage.sync_stands_still")},
+            {.meaning = "A sync runs but hasn't moved anything for an hour or longer. The vault's other changes wait behind it.",
+             .causes = {"A request or a file operation never came back.",
+                        "The database or a disk stopped answering while the sync ran."},
+             .tries = {"See whether the disk and the database are fine: other findings here tell.",
+                       "Restart the sync. What it had sent stays sent, and the next one goes on from there."}}),
         // storage/BucketAhead.hpp: a server restored from an older backup, or a second one with a copy of its database.
         cls("system.storage.bucket_ahead", "system.storage", "A bucket is newer than this server", "error", true,
             {open("Open storage", kStorage), shell("ahead", "See the bucket's state", "vh vault sync bucket <vault>")},

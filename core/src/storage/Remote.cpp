@@ -133,7 +133,7 @@ void Remote::requireKnownState(const bool apply) const {
         else requireWrite("sync");
         stateKnown_ = true;
     } catch (const remote_access::Restricted& e) {
-        throw sync::model::SyncStalled(std::string(bucket_ahead::kStop) + ": " + e.what());
+        throw sync::model::SyncStalled(std::string(bucket_ahead::kStop) + ": " + e.what(), {.code = diag::Code::BucketAhead, .stage = diag::Stage::Manifest});
     } catch (const sync::model::SyncStalled&) {
         throw;
     } catch (const s3::RequestBudgetExceeded&) {
@@ -255,7 +255,7 @@ vl::vaultfmt::manifest::WriteCapability Remote::writeCapability() const {
     if (resolved.changed)
         throw sync::model::SyncStalled("the bucket refused a conditional write although its probe found support "
                                        "(bucket_capability_changed): check the vault's endpoint, then run vh vault storage probe " +
-                                       std::to_string(vaultId()));
+                                       std::to_string(vaultId()), {.code = diag::Code::S3Unsupported, .stage = diag::Stage::Manifest});
     return resolved.capability;
 }
 
@@ -316,7 +316,7 @@ void Remote::writeRootAgain() const {
 
 vl::vaultfmt::manifest::Content Remote::loadManifestFromBucket() const {
     if (!engine_.opaqueLayout()) throw std::logic_error("only an opaque_v1 vault has a manifest v2");
-    if (!engine_.encryptionManager) throw std::runtime_error("Vault has no encryption key loaded");
+    if (!engine_.encryptionManager) throw diag::Error({.code = diag::Code::KeyMissing}, "Vault has no encryption key loaded");
     storage::s3::ManifestStore store(controller_);
     const auto em = engine_.encryptionManager;
     const vl::vaultfmt::vhf1::KeyLookup keys = [em](const uint32_t version) -> crypto::SecretKeyPtr {
@@ -334,7 +334,7 @@ vl::vaultfmt::manifest::Content Remote::loadManifestFromBucket() const {
 
 void Remote::stalledOn(const vh::sync::vault_manifest::ApplyStopped& e) const {
     if (std::string_view(e.code()) == bucket_ahead::kStop) stateKnown_ = false;   // every pass looks again
-    throw sync::model::SyncStalled(std::string(e.code()) + ": " + e.what());
+    throw sync::model::SyncStalled(std::string(e.code()) + ": " + e.what(), e.reason());
 }
 
 void Remote::publishManifestV2(const bool onlyIfChanged) const {
@@ -356,11 +356,11 @@ void Remote::publishManifestV2(const bool onlyIfChanged) const {
                                      "the next pass has looked at the bucket", vaultId());
         return;
     } catch (const vl::vaultfmt::manifest::ChainRejected& e) {
-        throw sync::model::SyncStalled(std::string("the bucket's manifest root was refused: ") + e.what());
+        throw sync::model::SyncStalled(std::string("the bucket's manifest root was refused: ") + e.what(), {.code = diag::Code::ManifestRefused, .stage = diag::Stage::Manifest});
     } catch (const vl::vaultfmt::manifest::PublishConflict& e) {
-        throw sync::model::SyncStalled(e.what());
+        throw sync::model::SyncStalled(e.what(), {.code = diag::Code::ManifestConflict, .stage = diag::Stage::Manifest});
     } catch (const vl::vaultfmt::manifest::PublishUnsettled& e) {
-        throw sync::model::SyncStalled(e.what());
+        throw sync::model::SyncStalled(e.what(), {.code = diag::Code::ManifestUnsettled, .stage = diag::Stage::Manifest});
     } catch (const vl::vaultfmt::manifest::PublishUnsupported&) {
         // Nothing was written: no segment, no root (spec 06 §7). The pass stalls with the reason; health lists the vault.
         vl::vaultfmt::manifest::WriteCapability mode{};
@@ -368,14 +368,14 @@ void Remote::publishManifestV2(const bool onlyIfChanged) const {
             std::scoped_lock lock(manifestV2Mutex_);
             mode = manifestV2Mode_;
         }
-        throw sync::model::SyncStalled("manifest_publish_unsupported: " + bucket_capability::unpublishableReason(mode));
+        throw sync::model::SyncStalled("manifest_publish_unsupported: " + bucket_capability::unpublishableReason(mode), {.code = diag::Code::S3Unsupported, .stage = diag::Stage::Manifest});
     } catch (const vl::vaultfmt::manifest::ConditionsUnsupported& e) {
-        throw sync::model::SyncStalled(bucket_capability::noteChanged(ref(), e.what()));
+        throw sync::model::SyncStalled(bucket_capability::noteChanged(ref(), e.what()), {.code = diag::Code::S3Unsupported, .stage = diag::Stage::Manifest});
     } catch (const vl::vaultfmt::manifest::ApplyIncomplete& e) {
-        throw sync::model::SyncStalled(e.what());
+        throw sync::model::SyncStalled(e.what(), {.code = diag::Code::ManifestIncomplete, .stage = diag::Stage::Manifest});
     } catch (const vl::vaultfmt::manifest::WriterFloorRefused& e) {
         // Nothing was written; recorded and alerted once by the service. The vault waits for this server's upgrade.
-        throw sync::model::SyncStalled(std::string(vh::sync::vault_manifest::kWriterFloorStop) + ": " + e.what());
+        throw sync::model::SyncStalled(std::string(vh::sync::vault_manifest::kWriterFloorStop) + ": " + e.what(), {.code = diag::Code::ServerOutdated, .stage = diag::Stage::Manifest});
     } catch (const vh::sync::vault_manifest::ApplyStopped& e) {
         stalledOn(e);
     }
@@ -410,7 +410,7 @@ bool Remote::refreshRemoteIndexFromManifestIfChanged(const bool passBegins) cons
         } catch (const s3::RootGone&) {
             manifestGone_ = true;
         } catch (const vl::vaultfmt::manifest::ChainRejected& e) {
-            throw sync::model::SyncStalled(std::string("the bucket's manifest root was refused: ") + e.what());
+            throw sync::model::SyncStalled(std::string("the bucket's manifest root was refused: ") + e.what(), {.code = diag::Code::ManifestRefused, .stage = diag::Stage::Manifest});
         } catch (const vh::sync::vault_manifest::ApplyStopped& e) {
             stalledOn(e);
         }
@@ -517,7 +517,7 @@ void Remote::publishRemoteIndexManifest(const std::optional<std::string>& expect
             ifMatch,
             ifNoneMatch);
     } catch (const s3::PreconditionsUnsupported& e) {
-        throw sync::model::SyncStalled(bucket_capability::noteChanged(ref(), e.what()));
+        throw sync::model::SyncStalled(bucket_capability::noteChanged(ref(), e.what()), {.code = diag::Code::S3Unsupported, .stage = diag::Stage::Manifest});
     }
 
     remoteIndexPublishPending_ = false;   // the manifest now carries the whole index
@@ -572,7 +572,7 @@ void Remote::publishRemoteIndexManifestWithRetry() const {
         }
     }
 
-    throw std::runtime_error(
+    throw diag::Error({.code = diag::Code::ManifestConflict, .stage = diag::Stage::Manifest},
         "remote index manifest publish conflict after " +
         std::to_string(REMOTE_MANIFEST_PUBLISH_MAX_ATTEMPTS) +
         " attempts" +
@@ -704,7 +704,7 @@ void Remote::applyRemoteIndexMutation(const std::vector<sync::model::Action>& pl
         "remote index manifest update conflict after " +
         std::to_string(REMOTE_MANIFEST_PUBLISH_MAX_ATTEMPTS) +
         " attempts" +
-        (lastConflict.empty() ? std::string{} : ": " + lastConflict));
+        (lastConflict.empty() ? std::string{} : ": " + lastConflict), {.code = diag::Code::ManifestConflict, .stage = diag::Stage::Manifest});
 }
 
 std::unordered_map<std::u8string, std::shared_ptr<vh::fs::model::File>>
@@ -833,7 +833,7 @@ std::optional<Remote::ObjectHead> Remote::headObjectKeyStrict(const std::string&
     if (head) return head;
     const auto outcome = s3::Controller::lastHeadOutcome();
     if (outcome.performed && !(outcome.transport_ok && outcome.http_status == 404))
-        throw std::runtime_error(fmt::format("HEAD of '{}' failed (HTTP {}{}): whether the object exists is unknown",
+        throw diag::Error(outcome.why, fmt::format("HEAD of '{}' failed (HTTP {}{}): whether the object exists is unknown",
                                              objectKey, outcome.http_status,
                                              outcome.transport_ok ? "" : ", transport error"));
     return std::nullopt;
@@ -842,13 +842,13 @@ std::optional<Remote::ObjectHead> Remote::headObjectKeyStrict(const std::string&
 s3::ObjectVersionPage Remote::listObjectVersionsPage(const std::string& prefix, const std::string& keyMarker,
                                                      const std::string& versionIdMarker,
                                                      const unsigned int maxKeys) const {
-    if (!controller_) throw std::runtime_error("Cloud engine has no S3 controller");
+    if (!controller_) throw diag::Error({.code = diag::Code::BucketRestricted}, "Cloud engine has no S3 controller");
     return controller_->listObjectVersionsPage(prefix, keyMarker, versionIdMarker, maxKeys);
 }
 
 std::optional<s3::ObjectVersionHead> Remote::headObjectVersion(const std::string& key,
                                                                const std::string& versionId) const {
-    if (!controller_) throw std::runtime_error("Cloud engine has no S3 controller");
+    if (!controller_) throw diag::Error({.code = diag::Code::BucketRestricted}, "Cloud engine has no S3 controller");
     return controller_->headObjectVersion(key, versionId);
 }
 
@@ -856,7 +856,7 @@ s3::GetObjectResult Remote::streamObjectVersion(const std::string& key, const st
                                                 const std::optional<std::string>& ifMatch,
                                                 const std::optional<uint64_t> maxBytes,
                                                 const std::function<void(std::span<const uint8_t>)>& sink) const {
-    if (!controller_) throw std::runtime_error("Cloud engine has no S3 controller");
+    if (!controller_) throw diag::Error({.code = diag::Code::BucketRestricted}, "Cloud engine has no S3 controller");
     if (versionId.empty()) throw std::invalid_argument("A provider version id is required: " + key);
     s3::GetObjectOptions options;
     options.if_match = ifMatch;
@@ -975,13 +975,13 @@ void throwUnread(const ReadSources& sources) {
         } catch (const IntegrityError&) {
             throw;
         } catch (const std::exception& e) {
-            throw ContentUnavailable(std::string("temporarily unavailable: ") + e.what());
+            throw ContentUnavailable(std::string("temporarily unavailable: ") + e.what(), diag::reasonOf(e));
         }
     }
     if (sources.held_back)
-        throw ContentUnavailable("temporarily unavailable: the bucket that has a readable copy can't be read now");
+        throw ContentUnavailable("temporarily unavailable: the bucket that has a readable copy can't be read now", {.code = diag::Code::BucketRestricted});
     if (archived) std::rethrow_exception(archived);
-    throw ContentUnavailable("no bucket of the vault holds the file's current content");
+    throw ContentUnavailable("no bucket of the vault holds the file's current content", {.code = diag::Code::S3NoSuchKey});
 }
 
 }

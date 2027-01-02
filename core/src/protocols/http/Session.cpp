@@ -605,7 +605,11 @@ bool Session::handle_streaming_upload(
         auto data = stream.finish();
         return write_response(Router::makeJsonResponse(req, data)) && keepAlive;
     } catch (const std::exception& e) {
-        stream.fail(e.what());
+        auto why = diag::reasonOf(e);
+        // The sender went away, or this server is stopping.
+        if (why.code == diag::Code::Unknown && (stopping() || dynamic_cast<const boost::system::system_error*>(&e)))
+            why.code = diag::Code::UploadInterrupted;
+        stream.fail(e.what(), why);
         if (stopping()) return false;
         auto response = Router::makeErrorResponse(req, e.what(), statusForException(e));
         std::visit([](auto& res) { res.keep_alive(false); }, response);

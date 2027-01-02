@@ -351,7 +351,7 @@ namespace vh::storage {
         if (const auto err = Filesystem::rename(vaultPathToFusePath(from),
                            vaultPathToFusePath(to), user,
                            shared_from_this(), vh::fs::RenameMode::NoReplace, authorize); err)
-            throw std::runtime_error("Failed to move " + from.string() + " to " + to.string() + ": " + transferRefusal(-err, "moved"));
+            throw diag::Error(diag::reasonOfTransfer(-err), "Failed to move " + from.string() + " to " + to.string() + ": " + transferRefusal(-err, "moved"));
     }
 
     void Engine::rename(const fs::path &from, const fs::path &to, const std::shared_ptr<rbac::identities::User>& user,
@@ -359,7 +359,7 @@ namespace vh::storage {
         if (const auto err = Filesystem::rename(vaultPathToFusePath(from),
                            vaultPathToFusePath(to), user,
                            shared_from_this(), vh::fs::RenameMode::NoReplace, authorize); err)
-            throw std::runtime_error("Failed to rename " + from.string() + " to " + to.string() + ": " + transferRefusal(-err, "moved"));
+            throw diag::Error(diag::reasonOfTransfer(-err), "Failed to rename " + from.string() + " to " + to.string() + ": " + transferRefusal(-err, "moved"));
     }
 
     void Engine::copy(const fs::path &from, const fs::path &to, const unsigned int userId,

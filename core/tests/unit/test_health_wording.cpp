@@ -4,6 +4,7 @@
 #include "config/Config.hpp"
 #include "ops/Config.hpp"
 #include "stats/model/DashboardOverview.hpp"
+#include "stats/model/OperationStats.hpp"
 #include "stats/model/RetentionStats.hpp"
 #include "stats/model/StorageBackendStats.hpp"
 #include "stats/model/SystemHealth.hpp"

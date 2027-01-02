@@ -1866,6 +1866,10 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `active` in `finishFilling`, with the checks it shares with attach (`vault/BucketProof.hpp`). Trash:
   `trash_remote_purge` per bucket (`Local::purgeTrashIn`). Envelopes: `remote_key_envelope`, wrapped once and copied to
   the other buckets by `envelopes::copyMissing`. A paused remote's pass does nothing and records nothing.
+- **Open multipart uploads** (migration 231 `sync_open_upload`, `storage/OpenUploads.hpp`): `s3::Controller::uploadMultipart` records
+  each one to a vault's bucket before its first part and removes the record when it is complete or aborted. A pass aborts the recorded
+  ones this process isn't at (`Cloud::clearUnfinishedUploads`, before anything is planned; at most half of `max_delete_requests`).
+  Never list a bucket's uploads to find some to abort: others write there too. Tests: `SyncPassSchedulingDb.*Upload*`.
 - **What stays on this server's disk** (migration 205; design section 5; `vault/LocalSpace.hpp`): a freed file is one whose
   backing file isn't there; no row says so. `vault::local_space::Decider` is the only code that decides whether a live
   file's copy may go (`Why`, with stable codes) and the only one that deletes it: `vault()` and `file()` from the database
@@ -2766,7 +2770,8 @@ Rules the families hold (keep them in ops, never re-add them in a handler):
   login and password checks read them with `Loader::credentialsByName/ById`.
 - **API keys:** `update` edits in place (keeps the id, so `vault_remote` rows survive; an empty secret keeps the sealed one;
   `KeyPerm::Edit`), re-validates credentials outside test mode and reloads the engines of the vaults using the key
-  (`storage::Manager::reloadEngine`). `remove` refuses (`Invalid`, naming the vaults) while any `vault_remote` row references the
+  (`storage::Manager::reloadEngine`, then `sync::Controller::refreshEngines`, or the next five minutes of syncs sign with the old key).
+  Every S3 request is bounded by `s3::curl::boundWait` (60 s without a byte, 10 min for copies and completion). `remove` refuses (`Invalid`, naming the vaults) while any `vault_remote` row references the
   key, and `ops::users::remove` refuses up front when a surviving vault uses one of the account's keys. Backed by
   `vault_remote.api_key_id ... ON DELETE RESTRICT` (since migration 099; it was CASCADE and silently dropped bindings).
 - **Vaults:** every change goes through `storage::Manager::updateVault` so the live engine (RBAC's source of the owner)

@@ -4,6 +4,7 @@
 #include "fs/model/File.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
+#include "sync/Stop.hpp"
 #include "sync/model/Event.hpp"
 #include "sync/model/ScopedOp.hpp"
 #include "sync/model/Baseline.hpp"
@@ -46,6 +47,7 @@ void Download::operator()() {
         shown.notDone();
     } catch (const storage::ContentArchived& e) {
         // Not an error of the object or the vault: nothing was stored, and it stays remote until it is restored.
+        if (op) op->failure = vh::diag::failureOf(e, vh::diag::Stage::Download);
         log::Registry::sync()->warn("[DownloadTask] Not downloaded: {} - {}", log::file(file->id, file->path), e.what());
         shown.notDone();
     } catch (const model::SyncStalled&) {
@@ -53,9 +55,14 @@ void Download::operator()() {
         waits = std::current_exception();   // no room in the trash for what is there now: the pass says so (Local::processFutures)
         shown.notDone();
     } catch (const std::exception& e) {
-        if (op) op->error = e.what();
-        log::Registry::sync()->error("[DownloadTask] Failed to download file: {} - {}", log::file(file->id, file->path), e.what());
-        shown.failed(e.what());
+        if (vh::sync::isCutOff(e, remote.ref())) {
+            if (op) op->cutOff();   // counted for the run (Local::processFutures)
+            shown.notDone();
+        } else {
+            if (op) op->failed(e, vh::diag::Stage::Download);
+            log::Registry::sync()->error("[DownloadTask] Failed to download file: {} - {}", log::file(file->id, file->path), e.what());
+            shown.failed(e.what());
+        }
     }
 
     if (op) op->stop();

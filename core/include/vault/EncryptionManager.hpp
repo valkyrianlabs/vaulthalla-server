@@ -3,6 +3,7 @@
 #include "crypto/SecretKey.hpp"
 #include "crypto/id/ObjectUid.hpp"
 #include "crypto/secrets/KeyProvider.hpp"
+#include "diag/Reason.hpp"
 #include "fs/Fwd.hpp"
 
 #include <string>
@@ -23,7 +24,7 @@
 namespace vh::vault {
 
 // The vault does not hold this key version: it never existed, or it was never retained (version 0 = unencrypted).
-class KeyVersionUnavailable final : public std::runtime_error {
+class KeyVersionUnavailable final : public std::runtime_error, public diag::Reasoned {
 public:
     KeyVersionUnavailable(unsigned int vaultId, unsigned int version);
     [[nodiscard]] unsigned int vaultId() const { return vaultId_; }
@@ -37,7 +38,7 @@ private:
 // stays unavailable until `vh vault keys import` restores them. code: "key_missing" (no vault_keys row while sealed
 // content exists), "key_unsealable" (a needed row doesn't unseal under this host's vault master), "version_missing"
 // (a pending rotation's outgoing key, or a version live files are sealed under, isn't held). what() says what to run.
-class KeyUnavailable final : public std::runtime_error {
+class KeyUnavailable final : public std::runtime_error, public diag::Reasoned {
 public:
     KeyUnavailable(unsigned int vaultId, std::string code, const std::string& what);
     [[nodiscard]] unsigned int vaultId() const { return vaultId_; }

@@ -111,7 +111,8 @@ void checkVaultModels(Checker& c) {
     for (const auto& row : json(std::vector<std::shared_ptr<Vault>>{local, s3}))
         c.check(row, "Vault", "storage.vault.list row (before the handler adds owner)");
     for (const auto& state : {ops::vaults::SyncState{}, ops::vaults::SyncState{.kind = ops::vaults::SyncState::Kind::Ok},
-                              ops::vaults::SyncState{.kind = ops::vaults::SyncState::Kind::Failing, .since = kT0, .reason = "AccessDenied"},
+                              ops::vaults::SyncState{.kind = ops::vaults::SyncState::Kind::Failing, .since = kT0, .reason = "AccessDenied",
+                                                     .failure = diag::failure({.code = diag::Code::S3AccessDenied}, diag::Stage::Upload, "AccessDenied")},
                               ops::vaults::SyncState{.kind = ops::vaults::SyncState::Kind::Stalling, .since = kT0}})
         for (auto [row, model] : {std::pair{json(Vaults::detailsJson({.vault = local, .sync = nullptr, .owner_name = "", .remote = "none"})), "Vault"},
                                   std::pair{ops::vaults::toJson({.vault = local, .owner_name = "", .browse = true, .manage = false,

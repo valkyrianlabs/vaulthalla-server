@@ -41,6 +41,14 @@ namespace vh::sync::vault_manifest {
 
 namespace applier_detail {
 
+// Of the reason an apply stops for (Applier.hpp).
+diag::Code codeOfStop(const std::string_view reason) {
+    if (reason == kWriterFloorStop) return diag::Code::ServerOutdated;
+    if (reason == "manifest_key_missing" || reason == "manifest_key_mismatch") return diag::Code::KeyMissing;
+    if (reason == "manifest_head_incomplete") return diag::Code::ManifestIncomplete;
+    return diag::Code::ManifestStopped;
+}
+
 namespace mf = vl::vaultfmt::manifest;
 using Q = db::query::sync::ManifestApply;
 using db::query::sync::ApplyRow;
@@ -478,7 +486,7 @@ void stopAt(const uint32_t vaultId, const uint64_t epoch, const std::string& roo
         if (!notifications::OperatorNotificationBus::instance().enqueue(std::move(n)))
             log::Registry::sync()->warn("[ManifestApply] Dropped the stopped-apply alert for vault {}", vaultId);
     }
-    throw ApplyStopped(why);
+    throw ApplyStopped(why, applier_detail::codeOfStop(reason));
 }
 
 std::string writerFloorMessage(const uint64_t epoch, const uint32_t floor, const uint32_t revision) {

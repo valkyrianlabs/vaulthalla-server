@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <fmt/format.h>
 #include <pugixml.hpp>
 #include <pqxx/row>
 #include <pqxx/result>
@@ -81,6 +82,8 @@ Event::Event(pqxx::row_ref row)
     , stall_reason(as_or_empty(row, "stall_reason"))
     , error_code(as_or_empty(row, "error_code"))
     , error_message(as_or_empty(row, "error_message"))
+    , failure(vh::diag::fromStored(as_optional_string(row, "failure"), stall_reason.empty() ? error_message : stall_reason))
+    , failed_operations(vh::diag::failedFromStored(as_optional_string(row, "failed_operations")))
     , num_ops_total(as_or_default<std::uint64_t>(row, "num_ops_total", 0))
     , num_failed_ops(as_or_default<std::uint64_t>(row, "num_failed_ops", 0))
     , num_conflicts(as_or_default<std::uint64_t>(row, "num_conflicts", 0))
@@ -293,6 +296,30 @@ void Event::countWhatWasDone() {
     for (const auto& p : throughputs)
         if (p) std::erase_if(p->scoped_ops, [](const auto& op) { return op && op->not_done; });
     computeDashboardStats();
+    failed_operations = failuresSoFar();
+    if (status != Status::ERROR && status != Status::STALLED) failure.reset();
+    else if (!failure) {
+        failure = failed_operations.empty() ? vh::diag::Failure{} : failed_operations.front().failure;
+        failure->detail = error_message.empty() ? stall_reason : error_message;
+    }
+}
+
+void Event::stall(const std::string& reason, const vh::diag::Reason& why, const vh::diag::Stage at) {
+    status = Status::STALLED;
+    stall_reason = reason;
+    failure = vh::diag::failure(why, at, reason);
+}
+
+std::vector<vh::diag::FailedOperations> Event::failuresSoFar() const {
+    std::vector<vh::diag::FailedOperations> out;
+    for (const auto& t : throughputs) {
+        if (!t) continue;
+        for (const auto& op : t->scoped_ops)
+            if (op && op->ended.load(std::memory_order_acquire) && !op->success && !op->not_done)
+                vh::diag::addTo(out, t->metricToString(), op->failure.value_or(vh::diag::Failure{}));
+    }
+    vh::diag::settle(out);
+    return out;
 }
 
 Event::SoFar Event::soFar() const {
@@ -318,15 +345,26 @@ Event::SoFar Event::soFar() const {
     return out;
 }
 
-void Event::cancel(const std::string& reason, const std::time_t since) {
+std::string Event::cutOffSoFar() const {
+    std::string out;
+    for (const auto& t : throughputs) {
+        if (!t) continue;
+        const auto n = std::ranges::count_if(t->scoped_ops, [](const auto& op) { return op && op->ended.load(std::memory_order_acquire) && op->cut_off; });
+        if (n) out += fmt::format("{}{} {}(s)", out.empty() ? "" : ", ", n, t->metricToString());
+    }
+    return out;
+}
+
+void Event::cancel(const std::string& reason) {
     status = Status::CANCELLED;
     stall_reason = reason;
     error_code.clear();
     error_message.clear();
+    failure.reset();
     for (const auto& t : throughputs) {
         if (!t) continue;
         for (const auto& op : t->scoped_ops)
-            if (op && !op->success && (!op->ended.load(std::memory_order_acquire) || op->timestamp_end >= since)) op->not_done = true;
+            if (op && !op->ended.load(std::memory_order_acquire)) op->not_done = true;
     }
 }
 
@@ -554,7 +592,10 @@ pqxx::params Event::getParams() const noexcept {
 
         bucket_put_back,
         bucket_followed,
-        bucket_held
+        bucket_held,
+
+        failure ? std::make_optional(vh::diag::stored(*failure)) : std::nullopt,
+        failed_operations.empty() ? std::nullopt : std::make_optional(vh::diag::stored(failed_operations))
     };
 }
 
@@ -583,6 +624,8 @@ void vh::sync::model::to_json(nlohmann::json& j, const std::shared_ptr<Event>& e
         {"stall_reason", e->stall_reason},
         {"error_code", e->error_code},
         {"error_message", e->error_message},
+        {"failure", vh::diag::orNull(e->failure)},
+        {"failed_operations", e->failed_operations},
 
         {"num_ops_total", e->num_ops_total},
         {"num_failed_ops", e->num_failed_ops},

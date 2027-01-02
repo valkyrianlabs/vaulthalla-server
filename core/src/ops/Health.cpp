@@ -1,10 +1,13 @@
 #include "ops/Health.hpp"
 
 #include "audit/Trail.hpp"
+#include "db/query/fixes/Fix.hpp"
 #include "db/query/health/FindingEvent.hpp"
 #include "db/query/health/FindingState.hpp"
 #include "db/query/sync/Event.hpp"
 #include "ops/Audit.hpp"
+#include "ops/Diagnose.hpp"
+#include "ops/Fixes.hpp"
 #include "rbac/identities/User.hpp"
 #include "ops/Stats.hpp"
 #include "rbac/permission/admin/Stats.hpp"
@@ -68,7 +71,10 @@ void record(const Actor& actor, const std::string& action, const std::string& wh
 }
 
 nlohmann::json answer(const Actor& actor, const bool includeCatalog) {
-    nlohmann::json j = vh::health::snapshot();
+    auto snapshot = vh::health::snapshot();
+    fixes::markApplicable(actor, snapshot);
+    diagnose::addLikely(actor, snapshot);
+    nlohmann::json j = snapshot;
     j["can_manage"] = canManage(actor);
     if (includeCatalog) j["catalog"] = vh::health::catalog();
     return j;
@@ -83,9 +89,11 @@ nlohmann::json timelineValue(const std::optional<T>& value) {
     return value ? nlohmann::json(*value) : nlohmann::json(nullptr);
 }
 
+}
+
 // Older servers told a changed section as its whole JSON ("device_server -> {...}"). Such events stay in the trail for as long as it is
 // kept: which section it was is all they say about the change.
-std::string timelineChange(const std::string& message) {
+std::string changeText(const std::string& message) {
     const auto json = message.find(" -> {");
     const auto told = message.starts_with("[ops::config] ") && json != std::string::npos ? message.substr(0, json) + " was changed" : message;
     // The tag names the code that wrote the log line, which tells a reader nothing. The audit trail keeps it.
@@ -93,12 +101,22 @@ std::string timelineChange(const std::string& message) {
     return tag == std::string::npos ? told : told.substr(tag + 2);
 }
 
+namespace {
+
 TimelineEvent timelineFinding(const vh::health::history::Event& e) {
     const auto* cls = vh::health::findClass(e.cls);
     const auto title = cls ? cls->title : e.cls;
     return {.kind = "finding_" + e.kind, .at = e.at, .message = e.kind == "cleared" ? title + ": over." : e.message,
             .severity = e.severity, .previousSeverity = e.previousSeverity, .cls = e.cls, .subject = e.subject, .title = title,
             .openedAt = e.openedAt, .why = {.evidence = e.evidence, .subjects = e.subjects}};
+}
+
+// One event for a remedy, at the time it was applied, which says what became of it.
+TimelineEvent timelineFix(const ::vh::diag::rules::Fix& fix) {
+    return {.kind = "fix", .at = static_cast<std::uint64_t>(fix.at),
+            .message = "Vault " + std::to_string(fix.remote.vault_id) + " ('" + fix.vault_name + "'): " + sentence(fix),
+            .cls = fix.finding, .title = std::string(fix.rule->title), .vaultId = fix.remote.vault_id, .vaultName = fix.vault_name,
+            .runId = fix.run_id, .action = std::string(fix.rule->id), .actor = fix.by.empty() ? std::nullopt : std::optional(fix.by)};
 }
 
 }
@@ -163,10 +181,11 @@ nlohmann::json events(const Actor& actor, const EventsRequest& request) {
                          .message = "A sync of vault " + std::to_string(run.vault_id) + " ('" + run.vault_name + "') failed.",
                          .severity = "error", .vaultId = run.vault_id, .vaultName = run.vault_name, .error = run.error,
                          .runId = run.id});
+    for (const auto& fix : db::query::fixes::Fix::between(since, until, wanted)) found.push_back(timelineFix(fix));
     auto omitted = nlohmann::json::array();
     if (audit::canView(actor)) {
         for (const auto& r : audit::configChanges(actor, since * 1'000'000, until * 1'000'000, wanted))
-            found.push_back({.kind = "config_changed", .at = r.occurred_us / 1'000'000, .message = timelineChange(r.message),
+            found.push_back({.kind = "config_changed", .at = r.occurred_us / 1'000'000, .message = changeText(r.message),
                              .vaultId = r.vault_id ? std::optional<std::uint64_t>(*r.vault_id) : std::nullopt, .action = r.action,
                              .actor = r.actor.empty() ? std::nullopt : std::optional(r.actor)});
     } else {

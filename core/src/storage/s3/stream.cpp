@@ -3,6 +3,7 @@
 #include "aws/RolesAnywhere.hpp"
 #include "recovery/usage/Ledger.hpp"
 #include "storage/s3/Archive.hpp"
+#include "storage/s3/Reasons.hpp"
 #include "storage/s3/curl/helpers.hpp"
 #include "storage/s3/curl/wrappers.hpp"
 
@@ -80,9 +81,7 @@ Controller::TransportResponse Controller::transportGet(
     curl_easy_setopt(handle, CURLOPT_WRITEFUNCTION, stream_detail::curlBodyCallback);
     curl_easy_setopt(handle, CURLOPT_WRITEDATA, &ctx);
     // Callers sit on request threads: a stalled upstream must fail rather than hold one forever.
-    curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT, 30L);
-    curl_easy_setopt(handle, CURLOPT_LOW_SPEED_LIMIT, 1L);
-    curl_easy_setopt(handle, CURLOPT_LOW_SPEED_TIME, 60L);
+    curl::boundWait(handle);
     abortWhenCancelled(handle);
     observeTransfer(handle);
 
@@ -94,17 +93,19 @@ Controller::TransportResponse Controller::transportGet(
     } else if (res != CURLE_OK) {
         response.transport_ok = false;
         response.transport_error = curl_easy_strerror(res);
+        response.curl = res;
     }
     return response;
 }
 
-void Controller::throwGetFailed(const std::string& key, const long status, const std::string& errorBody) {
-    if (status == 412) throw ConditionalRequestFailed(fmt::format("S3 object {} changed (If-Match failed)", key));
-    if (status == 404) throw ObjectNotFound(fmt::format("S3 object not found: {}", key));
+void Controller::throwGetFailed(const std::string& key, const long status, const std::string& errorBody, const std::string& headers) {
+    if (status == 412) throw ConditionalRequestFailed(fmt::format("S3 object {} changed (If-Match failed)", key),
+                                                        reasons::ofAnswer(status, errorBody, headers));
+    if (status == 404) throw ObjectNotFound(fmt::format("S3 object not found: {}", key), reasons::ofAnswer(status, errorBody, headers));
     if (const auto archived = archive::archivedClassOf(status, errorBody)) throw archive::refused(*archived, key);
     // A signature error echoes the signed request, a Roles Anywhere key's session token included.
-    throw std::runtime_error(fmt::format("S3 GET failed for {} (HTTP {}): {}", key, status,
-                                         aws::redactSignedEcho(errorBody)));
+    throw diag::Error(reasons::ofAnswer(status, errorBody, headers),
+                      fmt::format("S3 GET failed for {} (HTTP {}): {}", key, status, aws::redactSignedEcho(errorBody)));
 }
 
 GetObjectResult Controller::streamObject(const fs::path& key, const GetObjectOptions& options,
@@ -139,10 +140,10 @@ GetObjectResult Controller::streamObject(const fs::path& key, const GetObjectOpt
                 return true;
             }
             if (options.range && status != 206)
-                throw std::runtime_error(fmt::format("S3 ignored the Range request for {} (HTTP {})", key.string(), status));
+                throw diag::Error(diag::Code::S3Unsupported, fmt::format("S3 ignored the Range request for {} (HTTP {})", key.string(), status));
             if (options.max_body_bytes && result.body_bytes + bytes.size() > *options.max_body_bytes)
-                throw std::runtime_error(fmt::format("S3 object body for {} exceeds the expected {} bytes",
-                                                     key.string(), *options.max_body_bytes));
+                throw diag::Error(diag::Code::S3Changed, fmt::format("S3 object body for {} exceeds the expected {} bytes",
+                                                                      key.string(), *options.max_body_bytes));
             sink(bytes);
             result.body_bytes += bytes.size();
             return true;
@@ -159,11 +160,13 @@ GetObjectResult Controller::streamObject(const fs::path& key, const GetObjectOpt
     // GET ?versionId= of a delete marker: 405 MethodNotAllowed (x-amz-delete-marker: true). There are no bytes.
     if (options.version_id && response.http_status == 405)
         throw ObjectNotFound(fmt::format("S3 version {} of {} is a delete marker", *options.version_id, key.string()));
+    if (response.curl == CURLE_ABORTED_BY_CALLBACK) curl::http::throwIfCancelled();
     if (!response.transport_ok && response.http_status != 412 && response.http_status != 404)
-        throw std::runtime_error(fmt::format("S3 GET failed for {}: {}", key.string(), response.transport_error));
-    if (response.http_status / 100 != 2) throwGetFailed(key.string(), response.http_status, errorBody);
+        throw diag::Error(response.curl == CURLE_OK ? diag::Reason{.code = diag::Code::NetFailed} : reasons::ofTransport(response.curl),
+                          fmt::format("S3 GET failed for {}: {}", key.string(), response.transport_error));
+    if (response.http_status / 100 != 2) throwGetFailed(key.string(), response.http_status, errorBody, response.headers);
     if (options.range && response.http_status != 206)
-        throw std::runtime_error(fmt::format("S3 ignored the Range request for {} (HTTP {})", key.string(), response.http_status));
+        throw diag::Error(diag::Code::S3Unsupported, fmt::format("S3 ignored the Range request for {} (HTTP {})", key.string(), response.http_status));
 
     result.etag = curl::lastHeaderValue(response.headers, "etag");
     result.content_range = curl::lastHeaderValue(response.headers, "content-range");

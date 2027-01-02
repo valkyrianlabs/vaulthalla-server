@@ -15,6 +15,7 @@
 #include "../helpers/versioned_bucket.hpp"
 #include "../helpers/remote_of.hpp"
 
+#include "ops/APIKeys.hpp"
 #include "ops/SyncStatus.hpp"
 #include "ops/Vaults.hpp"
 #include "storage/RemoteAccess.hpp"
@@ -32,15 +33,18 @@
 #include "db/query/fs/Entry.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/sync/Event.hpp"
+#include "db/query/sync/OpenUpload.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/sync/Stats.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
+#include "log/Registry.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
+#include "storage/OpenUploads.hpp"
 #include "storage/RemoteAccess.hpp"
 #include "storage/s3/Controller.hpp"
 #include "sync/Cloud.hpp"
@@ -56,6 +60,7 @@
 #include "vault/model/Vault.hpp"
 
 #include <gtest/gtest.h>
+#include <spdlog/sinks/ringbuffer_sink.h>
 
 #include <algorithm>
 #include <atomic>
@@ -64,8 +69,10 @@
 #include <fstream>
 #include <functional>
 #include <future>
+#include <latch>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
 #include <thread>
@@ -303,6 +310,43 @@ protected:
                                           .buffer = std::vector<uint8_t>(text.begin(), text.end()), .engine = v.engine,
                                           .user = superUser, .overwrite = true});
     }
+
+    using Op = test_support::versioned::VersionedBucket::Op;
+    using BucketFailure = test_support::versioned::VersionedBucket::Failure;
+
+    // The uploads on record for the vault's bucket.
+    static std::vector<db::query::sync::OpenUpload::Row> left(const CloudVault& v) {
+        return db::query::sync::OpenUpload::list(remoteOf(v.id()), v.bucketName);
+    }
+
+    // One that a server was sending when it was killed.
+    static void abandon(const CloudVault& v, const std::string& key) {
+        const auto id = v.bucket->initiateMultipartUpload(key);
+        db::query::sync::OpenUpload::add(remoteOf(v.id()), v.bucketName, {.object_key = key, .upload_id = id, .server_run = "killed"});
+    }
+
+    // What the sync's log says while it is alive, as "[level] line".
+    struct SyncLog {
+        std::shared_ptr<spdlog::logger> logger = log::Registry::sync();
+        std::shared_ptr<spdlog::sinks::ringbuffer_sink_mt> sink = std::make_shared<spdlog::sinks::ringbuffer_sink_mt>(1024);
+        spdlog::level::level_enum previous = logger->level();
+        SyncLog() {
+            sink->set_pattern("[%l] %v");
+            logger->sinks().push_back(sink);
+            logger->set_level(spdlog::level::info);
+        }
+        ~SyncLog() {
+            std::erase(logger->sinks(), std::static_pointer_cast<spdlog::sinks::sink>(sink));
+            logger->set_level(previous);
+        }
+        SyncLog(const SyncLog&) = delete;
+        SyncLog& operator=(const SyncLog&) = delete;
+        [[nodiscard]] std::vector<std::string> with(const std::string& a, const std::string& b = {}) const {
+            auto lines = sink->last_formatted();
+            std::erase_if(lines, [&](const std::string& line) { return !line.contains(a) || !line.contains(b); });
+            return lines;
+        }
+    };
 
     static seconds intervalOf(const std::shared_ptr<storage::Engine>& engine) {
         return seconds(engine->sync->interval.count());
@@ -802,6 +846,24 @@ TEST_F(SyncPassSchedulingDb, ScopedAndInterruptedPassesAreNotRescheduled) {
     EXPECT_EQ(timesQueued(midPass), 0u);
 }
 
+// Whoever puts a key right starts a sync next, and the fix for a wrong region does so itself.
+TEST_F(SyncPassSchedulingDb, AChangedApiKeyIsTheOneTheNextPassHas) {
+    const auto v = vault();
+    const auto own = std::make_shared<sync::Controller>();
+    runtime::Deps::setSyncController(own);
+    own->refreshEngines();
+    const auto keyOfTask = [&] {
+        for (const auto& task : own->queuedTasks())
+            if (task->remoteRef() == remoteOf(v.id())) return std::static_pointer_cast<storage::CloudEngine>(task->engine)->onlyRemote().apiKey();
+        return std::shared_ptr<vault::model::APIKey>{};
+    };
+    ASSERT_TRUE(keyOfTask());
+    (void)ops::api_keys::update(superUser, keyOfTask()->id, {.region = "eu-north-1"});
+    runtime::Deps::setSyncController(controller);
+    ASSERT_TRUE(keyOfTask());
+    EXPECT_EQ(keyOfTask()->region, "eu-north-1");
+}
+
 // Whoever stops a pass: it is cancelled at that moment, says why, and keeps what it did. No failure, and no backing off.
 TEST_F(SyncPassSchedulingDb, AStoppedPassIsCancelledWithWhatItDid) {
     using sync::StopReason;
@@ -873,6 +935,146 @@ TEST_F(SyncPassSchedulingDb, AStoppedPassIsCancelledWithWhatItDid) {
         EXPECT_EQ(restored->done.bytes, run.bytes_up);
         EXPECT_EQ(restored->failed.files, 0u);
     }
+}
+
+// What was being sent at that moment is cut off, which is no error: one line for the run says how many, and nothing counts or shows
+// them as failed. An upload that fails of something else in the same run does.
+TEST_F(SyncPassSchedulingDb, WhatAStopCutsOffIsNoErrorAndARealFailureStaysOne) {
+    const PoolSizing sizing({.syncWorkers = 3, .syncPasses = 0});
+    for (const bool paused : {true, false}) {
+        const std::string reason = paused ? "The bucket was paused." : "The server was stopped.";
+        SCOPED_TRACE(reason);
+        const auto v = vault();
+        for (const auto* name : {"/one.bin", "/two.bin", "/broken.bin"}) write(v, name, std::string(6 * 1024 * 1024, name[1]));
+        const auto pass = std::make_shared<sync::Cloud>(v.engine);
+        std::latch sending(3);
+        std::once_flag stop;
+        v.bucket->beforePart = [&](const std::string& key, const int part) {
+            if (part != 1) return;
+            sending.arrive_and_wait();
+            std::call_once(stop, [&] {
+                if (paused) v.engine->onlyRemote().setState(vault::model::RemoteState::Paused);
+                else pass->interrupt(sync::StopReason::ServerStopped);
+            });
+            if (key.ends_with("broken.bin")) throw diag::Error(diag::Code::S3AccessDenied, "HTTP 403 AccessDenied");
+        };
+        const SyncLog said;
+        (*pass)();
+        v.bucket->beforePart = {};
+
+        const auto run = lastRun(v);
+        EXPECT_EQ(run.status, "cancelled");
+        EXPECT_EQ(run.stall_reason, reason);
+        EXPECT_EQ(run.num_failed_ops, 1u);
+        ASSERT_EQ(run.failed_operations.size(), 1u);
+        EXPECT_EQ(run.failed_operations[0].count, 1u);
+        EXPECT_EQ(run.failed_operations[0].failure.code, diag::Code::S3AccessDenied);
+        const auto shown = sync::progress::registry()->read(remoteOf(v.id())).last;
+        ASSERT_TRUE(shown);
+        EXPECT_EQ(shown->failed.files, 1u);
+
+        EXPECT_EQ(said.with("[error]").size(), 1u) << "the one that failed";
+        EXPECT_EQ(said.with("2 upload(s) stopped: " + reason).size(), 1u);
+        EXPECT_EQ(said.with("[info]", " stopped: ").size(), 1u);
+        EXPECT_EQ(v.bucket->openUploads(), 0u) << "their parts were taken back";
+        EXPECT_TRUE(left(v).empty());
+    }
+}
+
+// Uploads nobody is at any more: one of a server that was killed, and one whose own abort the bucket didn't take. The next pass takes
+// back exactly those, before it plans anything. Another writer's upload is none of its business.
+TEST_F(SyncPassSchedulingDb, WhatAStoppedRunWasUploadingIsTakenBackByTheNextPass) {
+    const auto v = vault();
+    (void)v.bucket->initiateMultipartUpload("/somebody-elses.bin");
+    abandon(v, "/killed.bin");
+    v.bucket->failAfter(Op::Put, BucketFailure::Http503, 1);
+    v.bucket->failNext(Op::Delete, BucketFailure::Transport);
+    EXPECT_ANY_THROW(v.bucket->uploadLargeObject("/own.bin", std::vector<uint8_t>(10), 4, storage::s3::RequestOptions{}));
+    ASSERT_EQ(v.bucket->openUploads(), 3u);
+    ASSERT_EQ(left(v).size(), 2u);
+
+    write(v, "/new.txt", "planned after them");
+    std::size_t openAtThePlan = 0;
+    v.bucket->beforePut = [&](const std::string&) { openAtThePlan = v.bucket->openUploads(); };
+    const SyncLog said;
+    const auto pass = std::make_shared<sync::Cloud>(v.engine);
+    (*pass)();
+    v.bucket->beforePut = {};
+    EXPECT_EQ(pass->event->status, Status::SUCCESS) << pass->event->error_message;
+    EXPECT_EQ(openAtThePlan, 1u);
+    EXPECT_EQ(v.bucket->openUploads(), 1u) << "the one this server didn't record stays";
+    EXPECT_TRUE(left(v).empty());
+    EXPECT_EQ(pass->event->s3_delete_requests, 2u) << "counted as the requests they are";
+    EXPECT_EQ(said.with("[info]", "2 unfinished upload(s) of a stopped run were cleared from the bucket").size(), 1u);
+
+    (*pass)();
+    EXPECT_EQ(said.with("unfinished upload").size(), 1u) << "nothing to clear, nothing to say";
+}
+
+// An abort the bucket refuses is tried again by the next pass, and never ends one. Neither does a budget that is used up.
+TEST_F(SyncPassSchedulingDb, AnUploadThatCannotBeTakenBackWaitsForTheNextPass) {
+    const auto v = vault();
+    for (const auto* key : {"/a.bin", "/b.bin", "/c.bin"}) abandon(v, key);
+    const auto pass = std::make_shared<sync::Cloud>(v.engine);
+    const auto run = [&] {
+        (*pass)();
+        EXPECT_EQ(pass->event->status, Status::SUCCESS) << pass->event->error_message << pass->event->stall_reason;
+        return left(v).size();
+    };
+    auto& most = v.engine->remote_policy()->s3_request_budget.max_delete_requests;
+    const auto before = most;
+
+    most = 0;
+    EXPECT_EQ(run(), 3u);
+    most = 2;
+    EXPECT_EQ(run(), 2u) << "half of the pass's deletions";
+    most = before;
+    v.bucket->failNext(Op::Delete, BucketFailure::Http503);
+    const SyncLog said;
+    EXPECT_EQ(run(), 1u);
+    EXPECT_EQ(said.with("[warning]", "1 unfinished upload(s) of a stopped run could not be cleared").size(), 1u);
+    EXPECT_EQ(run(), 0u);
+    EXPECT_EQ(v.bucket->openUploads(), 0u);
+}
+
+// A remote that was given another bucket has no such upload there, and what the old one has is not asked for with the new one's name.
+TEST_F(SyncPassSchedulingDb, AnUploadToTheBucketItHadBeforeIsLeftAlone) {
+    const auto v = vault();
+    db::query::sync::OpenUpload::add(remoteOf(v.id()), "the-one-before", {.object_key = "/a.bin", .upload_id = "u", .server_run = "before"});
+    const auto pass = std::make_shared<sync::Cloud>(v.engine);
+    (*pass)();
+    EXPECT_EQ(pass->event->s3_delete_requests, 0u);
+    EXPECT_EQ(db::query::sync::OpenUpload::list(remoteOf(v.id()), "the-one-before").size(), 1u);
+}
+
+// A second pass that starts while the first still uploads leaves that upload alone, and the first completes it.
+TEST_F(SyncPassSchedulingDb, AnUploadInProgressIsLeftAloneByAnotherPass) {
+    const PoolSizing sizing({.syncWorkers = 2, .syncPasses = 0});
+    const auto v = vault();
+    write(v, "/tape.bin", std::string(6 * 1024 * 1024, 't'));
+    abandon(v, "/killed.bin");
+    std::shared_ptr<sync::Cloud> second;
+    std::size_t recorded = 0, openAfter = 0;
+    v.bucket->beforePart = [&](const std::string&, int) {
+        if (second) return;
+        abandon(v, "/killed-too.bin");
+        recorded = left(v).size();
+        second = std::make_shared<sync::Cloud>(v.engine, std::make_shared<sync::model::PassScope>());   // plans nothing of its own
+        (*second)();
+        openAfter = v.bucket->openUploads();
+    };
+    const auto first = std::make_shared<sync::Cloud>(v.engine);
+    (*first)();
+    v.bucket->beforePart = {};
+
+    ASSERT_TRUE(second);
+    EXPECT_EQ(second->event->status, Status::SUCCESS) << second->event->error_message;
+    EXPECT_EQ(recorded, 2u) << "the first pass's own, and the one left behind since";
+    EXPECT_EQ(openAfter, 1u);
+    EXPECT_EQ(first->event->status, Status::SUCCESS) << first->event->error_message;
+    EXPECT_TRUE(v.bucket->current("tape.bin"));
+    EXPECT_EQ(v.bucket->openUploads(), 0u);
+    EXPECT_TRUE(left(v).empty());
 }
 
 // The record of a run nobody ended (kill -9) has what its last heartbeat stored.

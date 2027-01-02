@@ -11,6 +11,37 @@ vaulthalla/desktop#75; server issues #482, #483).
   comparison holds, a `metric_key` names a card metric with that very value) is checked by `HealthEvidence.*`
   (`test_health_evidence.cpp`). Vault ids and counts, never a file's name or an operation's path. The overview and severity answers
   don't carry them; `health.findings.list` does.
+- **Typed failures** (`diag/`, migration 229, capability `diag.failures`, `docs/admin/failure-codes.md`): `diag::Failure` is step, code,
+  cause, `retryable`, the provider's answer and `detail` (the old line, kept in the row's own text column, never in the jsonb: the typed
+  fields leave the node later and name no file). `diag/Catalog.cpp` is the one place for a code's words, cause, default retry and docs
+  heading; codes are appended, never renamed (`FailureCatalog.*` checks the list, and the page line by line). **Classify where the error
+  originates, never by text:** throw `diag::Error(reason, message)`, or give a typed exception the `diag::Reasoned` mixin; S3 answers and
+  curl codes go through `storage/s3/Reasons.hpp`; errno, libpqxx, the pool and `ops::` refusals are read from the type by
+  `diag::reasonOf`. Rethrowing in other words: pass `diag::reasonOf(e)` on, or `std::throw_with_nested`. A new `SyncStalled` takes a
+  reason. Runs: `Event::failure` (of what most of its operations failed of) and `failed_operations` (kinds with counts, at most 16);
+  a cancelled run has none. Told only where the reason is (`VaultSyncState`). Tests: `test_diag_failure.cpp`, `HealthSignalsDbTest`.
+- **Fixes** (`diag/rules/`, migration 230 `diag_fix`, capability `diag.fixes`, `docs/admin/automatic-fixes.md`): `Rule.cpp` is the compiled-in
+  table: detector over the typed failure of a bucket's newest run (`rules::Trouble`, never text), words, mode, one of the closed
+  `Action`s, its switch (`fixes.rules.<id>`). A `static_assert` keeps an automatic rule to actions whose `traitsOf` change no setting,
+  end no work and cost no more than a retry. `rules::Watch` (service `FixService`, every 30 s, `Hands` injected) acts; `db::query::fixes::Fix`
+  decides **once per incident** (until the bucket had a success since; at least an hour apart) and settles each by the first run that
+  ended since. A person applies an offer through `ops::fixes::apply` (ws `diag.fix.apply`, effect destructive; `vh diag fix`): Trigger on
+  the vault, and `use_region` is an ordinary `ops::api_keys::update`. Told by `HealthFinding.fixes`, `fixed_recently`, events of kind
+  `fix`, audit `diag.fix.apply` / `.outcome`. Not rules, on purpose: clock skew (signing with an offset lets syncs go on with wrong file
+  times, and the newest version wins), a stale index (relisting spends what the vault's settings ruled out), the database pool
+  (reconnects itself) and the mount (the watchdog remounts). New rule: table, switch in all config places, docs, `FixRules.*`. Tests:
+  `test_fix_rules.cpp`, `test_fix_rules_db.cpp`.
+- **Likely causes** (`diag/guess/`, capability `diag.likely`, `docs/troubleshooting/finding-out-what-is-wrong.md`): a compiled table of hints,
+  pure (`causesOf(Facts)`), at most three, only "likely" or "possible". Of one `topic` the first hint that fits is told. **A hint's words are
+  constants; whatever comes from outside is a `Fact::value`** (agents read both). A new hint needs a case with and one without its evidence in
+  `DiagGuess.EachHintNeedsItsEvidence`, and a place to look that only looks. Facts are gathered per account in `ops::diagnose::addLikely`, for
+  `health.findings.list` and `vh diag`, never in `health::snapshot()` (the notifier runs it every 15 s). `api_key.update` in the trail is
+  what lets a changed key count.
+- **`vh diag`** (`ops/Diagnose`, `shell/commands/diag.cpp`): every leaf but `fix` (destructive, so an agent needs a person's yes) is `CommandEffect::Read`,
+  asks for the permission its data has elsewhere, and records nothing. The log and the settings are for super admins.
+- **Redaction** (`diag/redact/Redactor`): anything that lets log text leave the server goes through it, with `ops::diagnose`'s names; it fails
+  closed when they can't be read. No raw switch. A rule changes only with a planted value in `test_diag_redact.cpp`. Known limit: a name the
+  server doesn't know, in an ordinary sentence. New kinds of names (a table with a `name`) belong in `db/query/health/Diagnosis.cpp names()`.
 - **System health** (`system.health.*`): one class per check from `stats::model::systemHealthConcerns`, the one rule behind
   `SystemHealth::overallStatus`, too. `SystemHealth::unchecked` / `DashboardCardSummary::unchecked` name classes whose check could
   not run: a `catch` around a check adds its class there. `system.health.unhealthy` is gone (224 deletes its marks).
@@ -43,7 +74,9 @@ vaulthalla/desktop#75; server issues #482, #483).
   stall_reason (`Event::closeInterrupted`, from `main`, at the start and once more when the pools have stopped; never on a service restart).
   A pass somebody stops ends as `cancelled` itself, with the reason (`sync::StopReason`, `Local::settleStop`): `interrupt(reason)` from the
   controller, or the access gate's hold on its bucket. What a run did so far is on its row with each heartbeat (every 10 s at most). A
-  cancelled run is no error, no stall and no reason to back off. `stalled` is how a run ended: `sync_stats.active_summary` counts it until a later run of the same bucket succeeded or
+  cancelled run is no error, no stall and no reason to back off. An operation the stop cut off (`sync::isCutOff`: its request
+  broken off, or refused by the hold) is `ScopedOp::cutOff`: one info line for the run, never a failure. What fails of something else
+  in the same run counts. `stalled` is how a run ended: `sync_stats.active_summary` counts it until a later run of the same bucket succeeded or
   failed. What a run did is counted however it ended (`Event::countWhatWasDone`); what it put off (`ScopedOp::not_done`) isn't, though
   it counts as failed while the run goes on, as nothing may take the plan for done. `trigger`: `manual` a person, `webhook` only a
   bucket's notifications, `schedule` everything else. `error_message` is for people (`Event::readableError`): the raw text is in the
@@ -93,6 +126,9 @@ vaulthalla/desktop#75; server issues #482, #483).
   (`files_unsent`, `bucket_stopped`, `bucket_ahead`, `low_disk`, `pricing.blocked`, `remote_read_only`, `remote_unavailable`,
   `manifest_unpublishable`), and a vault in `sync_failing` isn't told here. A new `SyncStalled` whose state has a finding goes into
   that list. Tests: `SyncFindingsDbTest.*`.
+- **`system.storage.sync_stands_still`** (card `system.storage`, warning, notifies): a run without a sign of life for an hour
+  (`rules::standingStill`, `addSyncStandsStillFinding`), only while it runs in this process at work that beats: `Local::quietWork` (key
+  rotation, trash, at-rest repair) may be silent for hours. Offers `restart_sync` (`sync::Controller::restartPass`, `StopReason::Restarted`).
 - **`system.storage.bucket_ahead`** (card `system.storage`, error, notifies, remedy Health › Storage): one per node, naming the
   vaults whose bucket holds a newer state than this server remembers, and apart those whose bucket changed while it only
   watched (`db::query::vault::RemoteAhead::waiting`, `addBucketAheadFinding`; `design/sync/restored-server.md`). Cleared by

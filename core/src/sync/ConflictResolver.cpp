@@ -110,7 +110,7 @@ public:
         if (!decision.allowed)
             throw storage::ContentUnavailable(fmt::format(
                 "S3 price budget refused {} of {}: {}", operation, objectKey,
-                decision.reason.empty() ? "budget would be exceeded" : decision.reason));
+                decision.reason.empty() ? "budget would be exceeded" : decision.reason), {.code = diag::Code::BudgetPrice});
         reservations_ = decision.reservations;
     }
 
@@ -242,7 +242,7 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
             // The file's unsent local versions first, as a sync upload does (the price preflight above counts them:
             // Planner::estimateS3Cost adds the planned replays); a replay that fails leaves the conflict open.
             if (const auto replay = recovery::local::backlog::replayBeforeUpload(*engine, *local); replay.blocked)
-                throw std::runtime_error("earlier versions could not be replayed upstream first: " +
+                throw diag::Error(replay.why, "earlier versions could not be replayed upstream first: " +
                                          replay.error.value_or("unknown"));
             engine->upload(engine->onlyRemote(), local);
             engine->onlyRemote().applyRemoteIndexMutation({action});

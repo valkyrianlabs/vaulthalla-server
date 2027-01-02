@@ -21,6 +21,7 @@
 #include "protocols/ws/handler/SettingsChange.hpp"
 #include "protocols/ws/handler/SetupGuide.hpp"
 #include "protocols/ws/handler/Audit.hpp"
+#include "protocols/ws/handler/Fixes.hpp"
 #include "protocols/ws/handler/Health.hpp"
 #include "protocols/ws/handler/Email.hpp"
 #include "protocols/ws/handler/Pricing.hpp"
@@ -530,6 +531,8 @@ void Handler::registerSettingsHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("trash.check", &handler::Trash::check);
     r->registerSessionOnlyHandler("trash.server.get", &handler::Trash::serverGet);
     r->registerPayload("trash.server.set", &handler::Trash::serverSet);
+    r->registerPayload("diag.rules.list", &handler::Fixes::rulesList);
+    r->registerPayload("diag.fix.apply", &handler::Fixes::apply);
     r->registerPayload("health.findings.list", &handler::Health::findingsList);
     r->registerPayload("health.events.list", &handler::Health::eventsList);
     r->registerPayload("health.finding.acknowledge", &handler::Health::findingAcknowledge);

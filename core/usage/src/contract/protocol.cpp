@@ -84,6 +84,20 @@ std::vector<Capability> capabilities() {
          .since = "1.16.0",
          .description = "A paired device can read the server key's pin (SPKI SHA-256) over its own session "
                         "(device.server.identity)."},
+        {.name = "diag.failures",
+         .since = "1.46.0",
+         .description = "Why something failed, as data (Failure: step, code, cause, whether a retry can help, the provider's answer): on "
+                        "sync runs with their failed_operations, on recent_operation_errors, on sync_state and on the subjects of health "
+                        "findings."},
+        {.name = "diag.fixes",
+         .since = "1.46.0",
+         .description = "The server fixes known causes of sync trouble by itself, once per incident, or offers the fix: fixes on each health "
+                        "finding, fixed_recently, events of kind fix in health.events.list, diag.rules.list, diag.fix.apply and the settings "
+                        "fixes.*."},
+        {.name = "diag.likely",
+         .since = "1.46.0",
+         .description = "Each health finding carries its likely causes (HealthLikely): at most three, with a confidence of \"likely\" or "
+                        "\"possible\", what was recorded that speaks for each, and the first place to look."},
         {.name = "email.settings.device",
          .since = "1.44.0",
          .description = "A full-access paired device connected directly changes the server's email settings on its own "

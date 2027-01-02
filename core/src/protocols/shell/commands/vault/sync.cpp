@@ -26,6 +26,7 @@
 #include "db/query/sync/ManifestApply.hpp"
 #include "db/encoding/timestamp.hpp"
 #include "CommandUsage.hpp"
+#include "diag/Failure.hpp"
 #include "protocols/shell/Table.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "storage/CloudEngine.hpp"
@@ -929,7 +930,19 @@ static std::string syncRunsText(const nlohmann::json& page) {
         std::string said;
         for (const char* key : {"error_code", "error_message", "stall_reason"})
             if (!run.at(key).is_null()) said += (said.empty() ? "" : ": ") + run.at(key).get<std::string>();
-        if (!said.empty()) why += "  " + count(run, "id") + "  " + said + "\n";
+        // In the words of the codes, and below them the line as it was recorded.
+        const auto id = count(run, "id");
+        const std::string indent(id.size() + 4, ' ');
+        const auto failed = run.at("failed_operations").get<std::vector<nlohmann::json>>();
+        if (!run.at("failure").is_null() && run.at("failure").at("code") != "unknown") {
+            why += "  " + id + "  " + vh::diag::inWords(run.at("failure").get<vh::diag::Failure>()) + "\n";
+            if (!said.empty()) why += indent + said + "\n";
+        } else if (!said.empty() || !failed.empty()) {
+            why += "  " + id + "  " + (said.empty() ? "Some of its operations failed." : said) + "\n";
+        }
+        for (const auto& f : failed)
+            why += indent + std::to_string(f.at("count").get<std::uint64_t>()) + " x " + f.at("operation").get<std::string>() + ": " +
+                   vh::diag::inWords(f.at("failure").get<vh::diag::Failure>()) + "\n";
     }
     auto out = table.render();
     if (!out.ends_with('\n')) out += '\n';

@@ -185,7 +185,7 @@ export interface OperationStats {
   oldest_in_progress_operation_age_seconds?: N
   upload_bytes_expected_active?: N
   upload_bytes_received_active?: N
-  recent_operation_errors?: { operation?: S; status?: S; path?: S; target?: S; error?: S; occurred_at?: When }[] | null
+  recent_operation_errors?: { operation?: S; status?: S; path?: S; target?: S; error?: S; occurred_at?: When; failure?: unknown }[] | null
   checked_at?: When
 }
 

@@ -2,6 +2,7 @@
 
 #include "sync/model/Throughput.hpp"
 #include "db/Fwd.hpp"
+#include "diag/Failure.hpp"
 #include "sync/Fwd.hpp"
 
 #include <ctime>
@@ -21,9 +22,9 @@ namespace vh::storage::s3::pricing { struct PriceEstimateReport; }
 
 namespace vh::sync::model {
 
-class SyncStalled final : public std::runtime_error {
+class SyncStalled final : public std::runtime_error, public diag::Reasoned {
 public:
-    explicit SyncStalled(const std::string& message) : std::runtime_error(message) {}
+    explicit SyncStalled(const std::string& message, diag::Reason why = {}) : std::runtime_error(message), Reasoned(std::move(why)) {}
 };
 
 struct Event : public std::enable_shared_from_this<Event> {
@@ -68,6 +69,10 @@ struct Event : public std::enable_shared_from_this<Event> {
     std::string stall_reason;   // optional
     std::string error_code;     // optional stable programmatic identifier
     std::string error_message;  // optional human readable
+    // Why the run failed or stalled, as data (diag/Failure.hpp); its `detail` is the one of the two texts above that says so. None
+    // for a run that did neither, for one that somebody stopped, and for one an older server recorded.
+    std::optional<diag::Failure> failure;
+    std::vector<diag::FailedOperations> failed_operations;   // what failed in it, each kind once
 
     // Detailed metrics
     std::vector<std::unique_ptr<Throughput>> throughputs;
@@ -146,6 +151,11 @@ struct Event : public std::enable_shared_from_this<Event> {
 
     void parseCurrentStatus();
 
+    // The run waits for something, which its next pass may find done: no error.
+    void stall(const std::string& reason, const diag::Reason& why, diag::Stage at);
+    // What the operations so far failed of, by kind, the most frequent first.
+    [[nodiscard]] std::vector<diag::FailedOperations> failuresSoFar() const;
+
     [[nodiscard]] std::time_t durationSeconds() const noexcept {
         if (timestamp_begin == 0) return 0;
         const std::time_t end = (timestamp_end != 0) ? timestamp_end : std::time(nullptr);
@@ -189,8 +199,11 @@ struct Event : public std::enable_shared_from_this<Event> {
         std::uint64_t ops{}, failed{}, bytes_up{}, bytes_down{};
     };
     [[nodiscard]] SoFar soFar() const;
-    // Somebody stopped the run: what had not succeeded by `since` was left, and failed at nothing.
-    void cancel(const std::string& reason, std::time_t since);
+    // Somebody stopped the run: what it never got to was left, and failed at nothing. What was cut off says so (ScopedOp::cutOff), and
+    // what failed of something else counts as ever.
+    void cancel(const std::string& reason);
+    // "3 upload(s), 1 download(s)" that were cut off; "" for none. For the log.
+    [[nodiscard]] std::string cutOffSoFar() const;
     void applyS3RequestMetrics(const vh::storage::s3::S3RequestMetrics& metrics);
     void applyS3CostEstimate(const S3CostEstimate& estimate);
     void applyS3PriceEstimate(const vh::storage::s3::pricing::PriceEstimateReport& estimate);

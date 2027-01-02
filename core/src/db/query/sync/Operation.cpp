@@ -46,13 +46,15 @@ void Operation::markOperationCompleted(const OperationPtr& op) {
 void Operation::markOperationStatus(
     const unsigned int id,
     const vh::sync::model::Operation::Status status,
-    const std::optional<std::string>& error
+    const std::optional<std::string>& error,
+    const std::optional<diag::Failure>& failure
 ) {
     Transactions::exec("Operation::markOperationCompleted", [&](pqxx::work& txn) {
         pqxx::params p;
         p.append(id);
         p.append(to_string(status));
         p.append(error);
+        p.append(failure ? std::make_optional(diag::stored(*failure)) : std::nullopt);
 
         txn.exec(pqxx::prepped{"mark_operation_completed_and_update"}, p);
     });

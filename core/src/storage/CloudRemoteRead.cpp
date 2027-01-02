@@ -32,6 +32,7 @@
 #include "storage/ScopedS3RequestUsageCapture.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/ETagProof.hpp"
+#include "storage/s3/Reasons.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
@@ -228,7 +229,7 @@ std::unique_ptr<RemoteFetchReservation> CloudEngine::reserveRemoteFetch(const Re
     } catch (const std::exception& e) {
         // Fail closed: no price decision, no fetch.
         throw ContentUnavailable(fmt::format("S3 price preflight for {} of {} failed: {}", request.operation,
-                                             request.path.string(), e.what()));
+                                             request.path.string(), e.what()), diag::reasonOf(e));
     }
 }
 
@@ -388,7 +389,7 @@ void requireSpace(const std::filesystem::path& dir, const FileModel& f, const un
     if (const auto space = disk::space(dir); space && space->writable() < needed)
         throw FetchRefused("fetch_no_space", fmt::format(
             "fetch_no_space: no room on this server's disk to fetch {} from a bucket: {} needed, and {}",
-            f.path.string(), ::vh::units::sizeText(needed), disk::whyFull(*space)));
+            f.path.string(), ::vh::units::sizeText(needed), disk::whyFull(*space)), {.code = diag::Code::DiskFull});
 }
 
 // A private directory with room for `copies` sealed copies of the file.
@@ -571,7 +572,7 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrate(const std::shared_ptr<
             if (auto here = localCopy()) return here;
             if (!remotes_.empty())
                 throw ContentUnavailable("remote_unavailable: the vault's remote storage is unavailable, and this file has "
-                                         "no local copy: " + f->path.string());
+                                         "no local copy: " + f->path.string(), {.code = diag::Code::BucketRestricted});
         }
     }
 
@@ -658,10 +659,10 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::withGeneration(const Remote& r
         settle();
     } catch (const s3::RequestBudgetExceeded& e) {
         settle();
-        throw ContentUnavailable(fmt::format("S3 request budget refused opening {}: {}", f->path.string(), e.what()));
-    } catch (const s3::ObjectNotFound&) {
+        throw ContentUnavailable(fmt::format("S3 request budget refused opening {}: {}", f->path.string(), e.what()), e.reason());
+    } catch (const s3::ObjectNotFound& e) {
         settle();
-        throw ContentUnavailable("Remote object not found: " + f->path.string());
+        throw ContentUnavailable("Remote object not found: " + f->path.string(), e.reason());
     } catch (...) {
         settle();
         throw;
@@ -672,7 +673,7 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::withGeneration(const Remote& r
         // Another reader that opened it at the same moment has recorded the same: that is no change.
         const auto now = db::query::fs::File::getFileById(f->id);
         if (!now || now->encryption_iv != f->encryption_iv || now->encrypted_with_key_version != f->encrypted_with_key_version)
-            throw ContentUnavailable("File changed while it was being opened; retry: " + f->path.string());
+            throw ContentUnavailable("File changed while it was being opened; retry: " + f->path.string(), {.code = diag::Code::ContentChanged});
     }
     try {
         const auto key = objectKeyOf(*f);
@@ -718,7 +719,7 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const Remote& remot
         // fetched (rotation may have re-keyed the object and moved the row on meanwhile).
         const auto& commit = catalogCommit_ ? catalogCommit_ : HydrateCatalogCommit(detail::commitHydratedEncryption);
         if (!commit(*hydrated, f->encryption_iv, f->encrypted_with_key_version))
-            throw ContentUnavailable("File changed while it was being fetched; retry: " + f->path.string());
+            throw ContentUnavailable("File changed while it was being fetched; retry: " + f->path.string(), {.code = diag::Code::ContentChanged});
     }
 
     // 7. Never replace a file a writer stored meanwhile: its bytes and its row win.
@@ -734,7 +735,7 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const Remote& remot
         hydrated->backing_path = now->backing_path;
         hydrated->path = now->path;
         if (!std::filesystem::exists(hydrated->backing_path, ec))
-            throw ContentUnavailable("File was moved while it was being fetched; retry: " + f->path.string());
+            throw ContentUnavailable("File was moved while it was being fetched; retry: " + f->path.string(), {.code = diag::Code::ContentChanged});
     }
 
     if (!catalogCommit_) vault::local_space::noteFetched(*this, *hydrated);
@@ -785,7 +786,7 @@ std::pair<std::string, unsigned int> CloudEngine::fetchSealedCopy(const Remote& 
                                                                          .key_version = 0, .requires_restore = false,
                                                                          .content_hash = std::nullopt, .archive = {}})
                                  : headRemoteObject(remote, f.path);
-        if (!head) throw ContentUnavailable("Remote object not found: " + f.path.string());
+        if (!head) throw ContentUnavailable("Remote object not found: " + f.path.string(), s3::reasons::ofLastHead());
         if (head->requires_restore)
             throw s3::archive::blocked(head->archive, f.path.string());
 
@@ -805,15 +806,15 @@ std::pair<std::string, unsigned int> CloudEngine::fetchSealedCopy(const Remote& 
             (head->iv_b64 != f.encryption_iv || head->key_version != f.encrypted_with_key_version))
             // Index-only rows carry the remote object's IV. A different one is another object version (a rollback, a
             // copied object, or a change sync hasn't indexed yet): never serve it under this row.
-            throw ContentUnavailable("Remote object no longer matches the index; sync the vault: " + f.path.string());
+            throw ContentUnavailable("Remote object no longer matches the index; sync the vault: " + f.path.string(), {.code = diag::Code::S3Changed});
         if (head->encrypted) {
             // Index-only rows carry the remote IV (indexAndDeleteFile); the object's own metadata wins when present.
             ivB64 = head->iv_b64.empty() ? f.encryption_iv : head->iv_b64;
             keyVersion = head->iv_b64.empty() ? f.encrypted_with_key_version : head->key_version;
             if (ivB64.empty() || keyVersion == 0)
-                throw ContentUnavailable("Remote object has no encryption context: " + f.path.string());
+                throw ContentUnavailable("Remote object has no encryption context: " + f.path.string(), {.code = diag::Code::IntegrityMismatch});
             if (detail::formatOf(ivB64, f.path) == vh::vault::content::Format::Plain)
-                throw ContentUnavailable("Remote object has no encryption context: " + f.path.string());
+                throw ContentUnavailable("Remote object has no encryption context: " + f.path.string(), {.code = diag::Code::IntegrityMismatch});
             key = encryptionManager->keySnapshot(keyVersion);
         } else {
             // Plaintext upstream: sealed on the way in as a new VHF1 generation under the current key.
@@ -828,7 +829,7 @@ std::pair<std::string, unsigned int> CloudEngine::fetchSealedCopy(const Remote& 
         const uint64_t expected = head->encrypted ? vh::vault::content::sealedSizeOf(f.size_bytes, ivB64) : f.size_bytes;
         if (head->content_length && *head->content_length != expected)
             throw ContentUnavailable(fmt::format("Remote object {} is {} bytes but the index expects {}; sync the vault",
-                                                 f.path.string(), *head->content_length, expected));
+                                                 f.path.string(), *head->content_length, expected), {.code = diag::Code::S3Changed});
 
         // 4. One GET bound to the HEAD's version, streamed into the caller's file.
         const int fd = open();
@@ -850,7 +851,7 @@ std::pair<std::string, unsigned int> CloudEngine::fetchSealedCopy(const Remote& 
             else detail::writeAllTo(fd, bytes, target);
         });
         if (result.body_bytes != expected)
-            throw std::runtime_error(fmt::format("Remote object {} returned {} of {} bytes", f.path.string(),
+            throw diag::Error({.code = diag::Code::NetLost}, fmt::format("Remote object {} returned {} of {} bytes", f.path.string(),
                                                  result.body_bytes, expected));
 
         // 5. Seal or authenticate the whole object before anything becomes visible (VHF1: every chunk with its index
@@ -882,14 +883,14 @@ std::pair<std::string, unsigned int> CloudEngine::fetchSealedCopy(const Remote& 
     } catch (const s3::RequestBudgetExceeded& e) {
         settle();
         throw FetchRefused("fetch_budget",
-                           fmt::format("S3 request budget refused hydrating {}: {}", f.path.string(), e.what()));
-    } catch (const s3::ConditionalRequestFailed&) {
+                           fmt::format("S3 request budget refused hydrating {}: {}", f.path.string(), e.what()), e.reason());
+    } catch (const s3::ConditionalRequestFailed& e) {
         settle();
-        throw ContentUnavailable("Remote object changed while it was being fetched; sync the vault: " + f.path.string());
+        throw ContentUnavailable("Remote object changed while it was being fetched; sync the vault: " + f.path.string(), e.reason());
     } catch (const s3::ObjectNotFound& e) {
         settle();
         noteCopyLost(remote, f, e.what());
-        throw ContentUnavailable("Remote object not found: " + f.path.string());
+        throw ContentUnavailable("Remote object not found: " + f.path.string(), e.reason());
     } catch (const ContentArchived& e) {
         settle();
         // opaque_v1 learns it from the GET (there is no HEAD), which names the object's key: name the file instead.
@@ -934,18 +935,18 @@ std::vector<uint8_t> CloudEngine::fetchSealedObject(const Remote& remote, const 
 
     try {
         const auto head = remote.headObjectKey(objectKey);
-        if (!head) throw ContentUnavailable("Remote object not found: " + objectKey);
+        if (!head) throw ContentUnavailable("Remote object not found: " + objectKey, s3::reasons::ofLastHead());
         if (head->requires_restore)
             throw s3::archive::blocked(head->archive, objectKey);
         // opaque_v1 objects carry no metadata to compare: the caller authenticates the bytes against the row.
         if (!head->encrypted ||
             (!opaqueLayout() && (head->key_version != keyVersion || (!head->iv_b64.empty() && head->iv_b64 != ivB64))))
             throw ContentUnavailable("Remote object " + objectKey + " is no longer sealed under key version " +
-                                     std::to_string(keyVersion) + " as indexed; sync the vault");
+                                     std::to_string(keyVersion) + " as indexed; sync the vault", {.code = diag::Code::S3Changed});
         const uint64_t length = head->content_length.value_or(storedBytes);
         if (!vh::vault::content::plaintextSizeOf(length, format) || length > storedBytes)
             throw ContentUnavailable(fmt::format("Remote object {} is {} bytes but the index expects {}", objectKey,
-                                                 length, storedBytes));
+                                                 length, storedBytes), {.code = diag::Code::S3Changed});
 
         std::vector<uint8_t> sealed;
         sealed.reserve(static_cast<std::size_t>(length));
@@ -954,23 +955,23 @@ std::vector<uint8_t> CloudEngine::fetchSealedObject(const Remote& remote, const 
         options.max_body_bytes = length;
         const auto result = remote.controller()->streamObject(objectKey, options, [&](std::span<const uint8_t> bytes) {
             if (sealed.size() + bytes.size() > length)
-                throw ContentUnavailable("Remote object " + objectKey + " is larger than its HEAD said");
+                throw ContentUnavailable("Remote object " + objectKey + " is larger than its HEAD said", {.code = diag::Code::S3Changed});
             sealed.insert(sealed.end(), bytes.begin(), bytes.end());
         });
         settle();
         if (result.body_bytes != length || sealed.size() != length)
             throw ContentUnavailable(fmt::format("Remote object {} returned {} of {} bytes", objectKey,
-                                                 result.body_bytes, length));
+                                                 result.body_bytes, length), {.code = diag::Code::NetLost});
         return sealed;
     } catch (const s3::RequestBudgetExceeded& e) {
         settle();
-        throw ContentUnavailable(fmt::format("S3 request budget refused fetching {}: {}", objectKey, e.what()));
-    } catch (const s3::ConditionalRequestFailed&) {
+        throw ContentUnavailable(fmt::format("S3 request budget refused fetching {}: {}", objectKey, e.what()), e.reason());
+    } catch (const s3::ConditionalRequestFailed& e) {
         settle();
-        throw ContentUnavailable("Remote object changed while it was being fetched: " + objectKey);
-    } catch (const s3::ObjectNotFound&) {
+        throw ContentUnavailable("Remote object changed while it was being fetched: " + objectKey, e.reason());
+    } catch (const s3::ObjectNotFound& e) {
         settle();
-        throw ContentUnavailable("Remote object not found: " + objectKey);
+        throw ContentUnavailable("Remote object not found: " + objectKey, e.reason());
     } catch (...) {
         settle();
         throw;
@@ -1010,18 +1011,18 @@ std::unique_ptr<PlaintextReader> CloudEngine::openRangedReader(const Remote& rem
         head = remote.headObjectKey(objectKeyOf(*f));
     } catch (const s3::RequestBudgetExceeded& e) {
         settleHead();
-        throw ContentUnavailable(fmt::format("S3 request budget refused opening {}: {}", f->path.string(), e.what()));
+        throw ContentUnavailable(fmt::format("S3 request budget refused opening {}: {}", f->path.string(), e.what()), e.reason());
     } catch (...) {
         settleHead();
         throw;
     }
 
     try {
-        if (!head) throw ContentUnavailable("Remote object not found: " + f->path.string());
+        if (!head) throw ContentUnavailable("Remote object not found: " + f->path.string(), s3::reasons::ofLastHead());
         if (head->requires_restore)
             throw s3::archive::blocked(head->archive, f->path.string());
         if (head->etag.empty())
-            throw ContentUnavailable("Remote object has no ETag to bind ranged reads to: " + f->path.string());
+            throw ContentUnavailable("Remote object has no ETag to bind ranged reads to: " + f->path.string(), {.code = diag::Code::S3Unsupported});
         const auto remoteIv = head->iv_b64.empty() ? f->encryption_iv : head->iv_b64;
         const uint64_t expected =
             head->encrypted && !remoteIv.empty()
@@ -1029,7 +1030,7 @@ std::unique_ptr<PlaintextReader> CloudEngine::openRangedReader(const Remote& rem
                 : f->size_bytes + (head->encrypted ? crypto::util::AES_TAG_SIZE : 0);
         if (head->content_length && *head->content_length != expected)
             throw ContentUnavailable(fmt::format("Remote object {} is {} bytes but the index expects {}; sync the vault",
-                                                 f->path.string(), *head->content_length, expected));
+                                                 f->path.string(), *head->content_length, expected), {.code = diag::Code::S3Changed});
 
         RemoteRangedReader::Params params;
         params.engine = self;
@@ -1044,7 +1045,7 @@ std::unique_ptr<PlaintextReader> CloudEngine::openRangedReader(const Remote& rem
             const auto ivB64 = head->iv_b64.empty() ? f->encryption_iv : head->iv_b64;
             const auto keyVersion = head->iv_b64.empty() ? f->encrypted_with_key_version : head->key_version;
             if (ivB64.empty() || keyVersion == 0)
-                throw ContentUnavailable("Remote object has no encryption context: " + f->path.string());
+                throw ContentUnavailable("Remote object has no encryption context: " + f->path.string(), {.code = diag::Code::IntegrityMismatch});
             if (!encryptionManager) throw std::runtime_error("Vault has no encryption key loaded");
             params.key = encryptionManager->keySnapshot(keyVersion);
             if (vh::vault::content::isVhf1(ivB64)) {

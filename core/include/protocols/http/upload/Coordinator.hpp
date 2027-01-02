@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/Reason.hpp"
 #include "protocols/http/Router.hpp"
 #include "protocols/ws/Fwd.hpp"
 #include "share/Fwd.hpp"
@@ -42,7 +43,7 @@ public:
 
         void write(const void* data, std::size_t size);
         [[nodiscard]] nlohmann::json finish();
-        void fail(std::string reason) noexcept;
+        void fail(const std::string& reason, const diag::Reason& why) noexcept;
         [[nodiscard]] bool valid() const noexcept;
 
     private:

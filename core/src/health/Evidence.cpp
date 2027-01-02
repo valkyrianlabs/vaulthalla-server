@@ -134,6 +134,7 @@ void to_json(nlohmann::json& j, const Subject& subject) {
         {"detail", evidenceNullable(subject.detail)},
         {"at", evidenceNullable(subject.at)},
         {"record_id", evidenceNullable(subject.recordId)},
+        {"failure", diag::orNull(subject.failure)},
     };
 }
 
@@ -157,6 +158,7 @@ void from_json(const nlohmann::json& j, Subject& subject) {
     subject.detail = evidenceOptional<std::string>(j, "detail");
     subject.at = evidenceOptional<std::uint64_t>(j, "at");
     subject.recordId = evidenceOptional<std::string>(j, "record_id");
+    subject.failure = evidenceOptional<diag::Failure>(j, "failure");
 }
 
 }

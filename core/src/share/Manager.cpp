@@ -299,8 +299,8 @@ public:
         db::query::share::Upload::complete(uploadId, entryId, contentHash, mimeType);
     }
 
-    void failUpload(const std::string& uploadId, const std::string& error) override {
-        db::query::share::Upload::fail(uploadId, error);
+    void failUpload(const std::string& uploadId, const diag::Failure& failure) override {
+        db::query::share::Upload::fail(uploadId, failure);
     }
 
     void cancelUpload(const std::string& uploadId) override {
@@ -1472,7 +1472,7 @@ void Manager::cancelUpload(const Principal& principal, const std::string& upload
     }
 }
 
-void Manager::failUpload(const Principal& principal, const std::string& uploadId, std::string error) {
+void Manager::failUpload(const Principal& principal, const std::string& uploadId, const std::string& error, const diag::Reason& why) {
     auto upload = requireUploadForPrincipal(*store_, principal, uploadId);
     auto audit = auditEvent(std::string(kUploadFail), AuditStatus::Failed, principal.share_id, principal.share_session_id);
     attachPrincipal(*audit, principal);
@@ -1482,7 +1482,7 @@ void Manager::failUpload(const Principal& principal, const std::string& uploadId
     audit->error_code = "share_upload_failed";
     audit->error_message = error;
 
-    store_->failUpload(uploadId, std::move(error));
+    store_->failUpload(uploadId, diag::failure(why, diag::Stage::Receive, error));
     store_->appendAuditEvent(audit);
 }
 
@@ -1509,7 +1509,7 @@ StaleUploadSweepResult Manager::sweepStaleUploads(StaleUploadSweepRequest reques
         audit->error_message = "stale_upload_sweep";
 
         try {
-            store_->failUpload(upload->id, "stale_upload_sweep");
+            store_->failUpload(upload->id, diag::failure({.code = diag::Code::UploadInterrupted}, diag::Stage::Receive, "stale_upload_sweep"));
             ++result.failed;
         } catch (...) {
             setDenied(*audit, "stale_upload_sweep_failed");

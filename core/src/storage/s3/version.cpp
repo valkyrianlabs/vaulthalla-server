@@ -15,6 +15,7 @@
 #include "storage/s3/curl/helpers.hpp"
 #include "vault/model/APIKey.hpp"
 #include "log/Registry.hpp"
+#include "storage/s3/Reasons.hpp"
 
 #include <fmt/format.h>
 #include <pugixml.hpp>
@@ -109,7 +110,9 @@ curl::http::Response send(const Request& request, const std::chrono::seconds tim
     http.url = request.url;
     http.headers = request.headers;
     http.timeout = timeout;
-    return curl::http::perform(http);
+    auto response = curl::http::perform(http);
+    if (response.curl_code == CURLE_ABORTED_BY_CALLBACK) curl::http::throwIfCancelled();
+    return response;
 }
 
 void requireVersionId(const std::string& versionId, const std::string& key) {
@@ -218,18 +221,18 @@ ObjectVersionPage Controller::listObjectVersionsPage(const std::string& prefix, 
     if (response.transport_ok && !response.ok() && !response.truncated &&
         (response.status == 501 || version_detail::parseErrorBody(response.body).code == "NotImplemented"))
         throw VersionListingUnsupported(fmt::format("ListObjectVersions is not implemented by {} ({})", bucket_,
-                                                    version_detail::describe(response)));
+                                                    version_detail::describe(response)), reasons::ofFailed(response));
     if (!response.ok() || response.truncated)
-        throw std::runtime_error(fmt::format("ListObjectVersions failed for {} prefix '{}' ({})", bucket_, prefix,
+        throw diag::Error(reasons::ofFailed(response), fmt::format("ListObjectVersions failed for {} prefix '{}' ({})", bucket_, prefix,
                                              response.truncated ? "response too large" : version_detail::describe(response)));
 
     pugi::xml_document doc;
     if (!doc.load_string(response.body.c_str()))
-        throw std::runtime_error("ListObjectVersions returned a response that is not XML");
+        throw diag::Error(diag::Code::S3BadAnswer, "ListObjectVersions returned a response that is not XML");
     const auto root = doc.child("ListVersionsResult");
     if (!root) {
         const auto error = version_detail::parseErrorBody(response.body);
-        throw std::runtime_error(error.code.empty()
+        throw diag::Error(reasons::ofAnswer(response.status, response.body), error.code.empty()
                                      ? std::string("ListObjectVersions response has no ListVersionsResult")
                                      : fmt::format("ListObjectVersions failed ({}): {}", error.code, error.message));
     }
@@ -252,7 +255,7 @@ ObjectVersionPage Controller::listObjectVersionsPage(const std::string& prefix, 
                 info.storage_class = storageClass;
         }
         if (info.key.empty() || info.version_id.empty())
-            throw std::runtime_error("ListObjectVersions returned an entry without a key or version id");
+            throw diag::Error(diag::Code::S3BadAnswer, "ListObjectVersions returned an entry without a key or version id");
         page.versions.push_back(std::move(info));
     }
 
@@ -262,7 +265,7 @@ ObjectVersionPage Controller::listObjectVersionsPage(const std::string& prefix, 
         page.next_version_id_marker = root.child_value("NextVersionIdMarker");
         // Never hand back a page the caller can't continue from: that would silently drop the rest of the listing.
         if (page.next_key_marker.empty())
-            throw std::runtime_error("ListObjectVersions is truncated but names no NextKeyMarker");
+            throw diag::Error(diag::Code::S3BadAnswer, "ListObjectVersions is truncated but names no NextKeyMarker");
     }
     return page;
 }
@@ -277,16 +280,17 @@ std::optional<ObjectVersionHead> Controller::headObjectVersion(const std::string
     const auto response = version_detail::send(signObjectRequest("HEAD", key, {{"versionId", versionId}}, {}),
                                                 version_detail::kMetadataTimeout);
     // The same per-thread HEAD outcome getHeadObject sets (its storage lives in meta.cpp).
-    recordHeadOutcomeForTesting({.performed = true, .transport_ok = response.transport_ok, .http_status = response.status});
+    recordHeadOutcomeForTesting({.performed = true, .transport_ok = response.transport_ok, .http_status = response.status,
+                                  .why = response.ok() ? diag::Reason{} : reasons::ofFailed(response)});
 
     if (!response.transport_ok)
-        throw std::runtime_error(fmt::format("S3 HEAD {}@{} failed: {}", key, versionId, response.transport_error));
+        throw diag::Error(reasons::ofFailed(response), fmt::format("S3 HEAD {}@{} failed: {}", key, versionId, response.transport_error));
     if (response.status == 404) return std::nullopt;
 
     const bool deleteMarker = version_detail::lowerAscii(response.header("x-amz-delete-marker").value_or("")) == "true";
     // AWS answers HEAD ?versionId= of a delete marker with 405 MethodNotAllowed + x-amz-delete-marker: true.
     if (!(response.ok() || (response.status == 405 && deleteMarker)))
-        throw std::runtime_error(fmt::format("S3 HEAD {}@{} failed ({})", key, versionId, version_detail::describe(response)));
+        throw diag::Error(reasons::ofFailed(response), fmt::format("S3 HEAD {}@{} failed ({})", key, versionId, version_detail::describe(response)));
 
     ObjectVersionHead head;
     head.delete_marker = deleteMarker;
@@ -324,13 +328,14 @@ void Controller::deleteObjectVersion(const std::string& key, const std::string& 
         signObjectRequest("DELETE", key, {{"versionId", versionId}}, {}, vl::sigv4::sha256Hex("")),
         version_detail::kMetadataTimeout);
     if (!response.transport_ok)
-        throw std::runtime_error(fmt::format("S3 DELETE {}@{} failed: {}", key, versionId, response.transport_error));
+        throw diag::Error(reasons::ofFailed(response), fmt::format("S3 DELETE {}@{} failed: {}", key, versionId, response.transport_error));
     if (response.ok() || response.status == 404) return;   // gone either way (S3 answers 204 for a missing version)
     const auto error = version_detail::parseErrorBody(response.body);
     if (response.status >= 400 && response.status < 500)
         throw DeleteRefused(fmt::format("S3 refused DELETE {}@{} ({})", key, versionId, version_detail::describe(response)),
-                            error.code.empty() ? std::to_string(response.status) : error.code, response.status);
-    throw std::runtime_error(fmt::format("S3 DELETE {}@{} failed ({})", key, versionId, version_detail::describe(response)));
+                            error.code.empty() ? std::to_string(response.status) : error.code, response.status,
+                            reasons::ofFailed(response));
+    throw diag::Error(reasons::ofFailed(response), fmt::format("S3 DELETE {}@{} failed ({})", key, versionId, version_detail::describe(response)));
 }
 
 // ---- CopyObject ?versionId= ----------------------------------------------------------------------------------------
@@ -379,24 +384,24 @@ CopyResult Controller::copyObject(const std::string& sourceKey, const std::optio
     const auto error = version_detail::parseErrorBody(response.body);
     if (response.transport_ok && response.status == 404)
         throw ObjectNotFound(fmt::format("S3 copy source {} not found ({})", source,
-                                         error.code.empty() ? "404" : error.code));
+                                         error.code.empty() ? "404" : error.code), reasons::ofFailed(response));
     if (response.transport_ok && response.status == 412)
         throw ConditionalRequestFailed(fmt::format("S3 copy source {} no longer matches {}", source,
-                                                   ifSourceMatchEtag.value_or("")));
+                                                   ifSourceMatchEtag.value_or("")), reasons::ofFailed(response));
     if (response.transport_ok)
         if (const auto archived = archive::archivedClassOf(response.status, response.body))
             throw archive::refused(*archived, source);
     if (!response.ok() || response.truncated)
-        throw std::runtime_error(fmt::format("S3 copy {} → {} failed ({})", source, destKey,
+        throw diag::Error(reasons::ofFailed(response), fmt::format("S3 copy {} → {} failed ({})", source, destKey,
                                              version_detail::describe(response)));
     // A copy can fail after S3 has answered 200: the error is then the body.
     if (!error.code.empty())
-        throw std::runtime_error(fmt::format("S3 copy {} → {} failed after HTTP 200 ({}): {}", source, destKey,
+        throw diag::Error(reasons::ofFailed(response), fmt::format("S3 copy {} → {} failed after HTTP 200 ({}): {}", source, destKey,
                                              error.code, error.message));
 
     pugi::xml_document doc;
     const auto result = doc.load_string(response.body.c_str()) ? doc.child("CopyObjectResult") : pugi::xml_node{};
-    if (!result) throw std::runtime_error(fmt::format("S3 copy {} → {} returned no CopyObjectResult", source, destKey));
+    if (!result) throw diag::Error(diag::Code::S3BadAnswer, fmt::format("S3 copy {} → {} returned no CopyObjectResult", source, destKey));
 
     CopyResult out;
     out.etag = result.child_value("ETag");

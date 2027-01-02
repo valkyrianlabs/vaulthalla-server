@@ -3,7 +3,7 @@
 import { formatDateTime } from '../../lib/format.ts'
 import type { Tone } from '../../lib/tone.ts'
 import type { WsModels } from '@/util/generated/wsContract'
-import { stopText } from './sync/runs/stopText.ts'
+import { whyText } from './sync/runs/stopText.ts'
 
 export interface SyncTrouble {
   word: string
@@ -22,7 +22,7 @@ export const syncTrouble = (sync: WsModels['VaultSyncState'] | undefined): SyncT
     word: failing ? 'Sync failing' : 'Sync stops early',
     tone: failing ? 'danger' : 'warn',
     since: sync.since === null ? null : `Since ${formatDateTime(sync.since)}`,
-    why: (sync.reason && stopText(sync.reason)) || null,
+    why: whyText(sync.failure, sync.reason) || null,
     finding: `system.storage.sync_${sync.state}`,
   }
 }

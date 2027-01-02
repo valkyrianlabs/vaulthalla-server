@@ -278,6 +278,20 @@ trash:
   low_space: 10%               # While less of the disk is free than this, it is emptied early: 10% or 50GB
 
 
+# === 🩹 FIXES ===
+# When a sync stops for a cause Vaulthalla knows, it may put that right by itself, once each time it happens: only where nothing
+# can be lost, no setting changes and it costs no more than the next sync would. Everything else it offers, and a person applies it.
+# Each fix is in the audit trail and under "What happened" on the Health page. vh diag rules lists them. A change counts at once.
+fixes:
+  automatic: true              # Off: nothing is done by itself; the same fixes are offered instead
+  rules:                       # Off: that rule neither does nor offers anything
+    outage_cleared: true       # By itself: the provider answers again after an outage, so sync now instead of later
+    sign_in_again: true        # By itself: AWS refused a temporary sign-in this server can renew
+    plan_again: true           # By itself: another server changed the bucket meanwhile, so read it again and sync
+    use_region: true           # Offered: the provider says the bucket is in another region than its API key
+    restart_sync: true         # Offered: end a sync that has stood still for an hour and start it again
+
+
 # === 🗃️ VAULTS: DEFAULTS, DELETION & RETENTION ===
 # Defaults for new vaults: a vault created without an explicit setting gets these; existing vaults keep theirs.
 # Older configs keep the two default_remote_* keys under s3_gateway; that location is still read.

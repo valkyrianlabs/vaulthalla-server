@@ -2,6 +2,7 @@
 
 #include "share/CodeDelivery.hpp"
 #include "db/model/ListQueryParams.hpp"
+#include "diag/Failure.hpp"
 #include "rbac/Actor.hpp"
 #include "rbac/permission/Override.hpp"
 #include "rbac/role/Vault.hpp"
@@ -186,7 +187,7 @@ public:
     virtual void completeUpload(const std::string&, uint32_t, const std::string&, const std::string&) {
         throw std::logic_error("Share upload store is unavailable");
     }
-    virtual void failUpload(const std::string&, const std::string&) {
+    virtual void failUpload(const std::string&, const diag::Failure&) {
         throw std::logic_error("Share upload store is unavailable");
     }
     virtual void cancelUpload(const std::string&) {
@@ -437,7 +438,7 @@ public:
     void recordUploadChunk(const Principal& principal, const std::string& uploadId, uint64_t bytes);
     void finishUpload(FinishUploadRequest request);
     void cancelUpload(const Principal& principal, const std::string& uploadId);
-    void failUpload(const Principal& principal, const std::string& uploadId, std::string error);
+    void failUpload(const Principal& principal, const std::string& uploadId, const std::string& error, const diag::Reason& why = {});
     [[nodiscard]] StaleUploadSweepResult sweepStaleUploads(StaleUploadSweepRequest request = {});
 
 private:

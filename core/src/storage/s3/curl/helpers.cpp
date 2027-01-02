@@ -6,6 +6,7 @@
 #include <openssl/hmac.h>
 #include <openssl/sha.h>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <sstream>
 #include <iomanip>
@@ -90,6 +91,21 @@ namespace vh::storage::s3::curl {
         xml << "</CompleteMultipartUpload>";
 
         return xml.str();
+    }
+
+    namespace {
+    std::atomic<long> waitForTestingMs{0};
+    }
+
+    void boundWait(CURL* h, const std::chrono::seconds silence) {
+        curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 30L);
+        curl_easy_setopt(h, CURLOPT_LOW_SPEED_LIMIT, 1L);
+        curl_easy_setopt(h, CURLOPT_LOW_SPEED_TIME, static_cast<long>(silence.count()));
+        if (const auto ms = waitForTestingMs.load()) curl_easy_setopt(h, CURLOPT_TIMEOUT_MS, ms);
+    }
+
+    void setWaitForTesting(const std::optional<std::chrono::milliseconds> whole) {
+        waitForTestingMs = whole ? static_cast<long>(whole->count()) : 0;
     }
 
     size_t writeToString(const char *ptr, const size_t size, const size_t nmemb, void *userdata) {

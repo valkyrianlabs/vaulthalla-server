@@ -32,7 +32,7 @@ void vh::db::Connection::initPreparedShareUploads() const {
         RETURNING id
     )SQL");
     conn_->prepare("share_upload_fail",
-                   "UPDATE share_upload SET status = 'failed', error = $2, completed_at = CURRENT_TIMESTAMP WHERE id = $1 AND status IN ('pending', 'receiving') RETURNING id");
+                   "UPDATE share_upload SET status = 'failed', error = $2, failure = $3::jsonb, completed_at = CURRENT_TIMESTAMP WHERE id = $1 AND status IN ('pending', 'receiving') RETURNING id");
     conn_->prepare("share_upload_cancel",
                    "UPDATE share_upload SET status = 'cancelled', completed_at = CURRENT_TIMESTAMP WHERE id = $1 AND status IN ('pending', 'receiving') RETURNING id");
     conn_->prepare("share_upload_sum_completed_bytes",

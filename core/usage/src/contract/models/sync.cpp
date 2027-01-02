@@ -86,6 +86,7 @@ std::vector<WsModel> syncModels() {
          str("phase").oneOf({"preparing", "comparing", "transferring", "finishing"}).nullable().desc("null once it ended."),
          str("status").oneOf({"running", "success", "stalled", "error", "cancelled", "pending"}),
          str("reason").nullable().desc("Why it stopped, for a caller who may view the vault's settings."),
+         object("failure", "Failure").opt().nullable().desc("The same as data (capability diag.failures)."),
          syncTime("started_at"), syncTime("ended_at").nullable(),
          syncTally("total"), syncTally("done"), syncTally("failed").desc("Shown as it happens, not when the round ends."),
          syncTally("waiting"),

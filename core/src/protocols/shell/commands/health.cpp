@@ -2,6 +2,7 @@
 // health.* (admin.stats.view to read, admin.stats.manage to change).
 
 #include "protocols/shell/commands/all.hpp"
+#include "protocols/shell/commands/diag_fixes.hpp"
 #include "protocols/shell/commands/helpers.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
@@ -11,6 +12,7 @@
 #include "runtime/Deps.hpp"
 #include "usage/include/UsageManager.hpp"
 #include "CommandUsage.hpp"
+#include "diag/Failure.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -88,6 +90,11 @@ std::string format(const nlohmann::json& health) {
         // Why: the numbers, and what each vault, pool or service has to say that the message doesn't.
         for (const auto& e : f.at("evidence")) out += "    " + e.at("text").get<std::string>() + "\n";
         for (const auto& s : f.at("subjects")) {
+            if (const auto failure = s.find("failure"); failure != s.end() && !failure->is_null() && failure->at("code") != "unknown") {
+                out += "    " + subjectText(s) + ": " + diag::inWords(failure->get<diag::Failure>()) + "\n";
+                if (!s.at("detail").is_null()) out += "      " + s.at("detail").get<std::string>() + "\n";
+                continue;
+            }
             if (s.at("detail").is_null()) continue;
             out += "    " + subjectText(s) + ": " + s.at("detail").get<std::string>() + "\n";
         }
@@ -97,7 +104,13 @@ std::string format(const nlohmann::json& health) {
                 out += ", " + timesText(f.at("opened_count_7d").get<std::uint64_t>()) + " in 7 days";
             out += "\n";
         }
+        out += diag_fixes::lines(f.at("fixes"), f.at("class").get<std::string>(), "    ");
         if (f.at("state") != "active") continue;
+        if (const auto& likely = f.at("likely"); !likely.is_null() && !likely.at("causes").empty()) {
+            const auto& cause = likely.at("causes").front();
+            out += std::string(cause.at("confidence") == "likely" ? "    most likely: " : "    possible: ") + cause.at("words").get<std::string>() +
+                   "\n      what speaks for it: vh diag explain " + f.at("class").get<std::string>() + "\n";
+        }
         if (const auto& explained = f.at("explanation"); !explained.is_null())
             for (const auto& step : explained.at("try")) out += "    - " + step.get<std::string>() + "\n";
         for (const auto& r : f.at("remedies"))
@@ -107,6 +120,7 @@ std::string format(const nlohmann::json& health) {
         out += "Silenced, not active now:\n";
         for (const auto& s : silences) out += "  " + s.at("class").get<std::string>() + "  " + markLine(s) + "\n";
     }
+    out += diag_fixes::recentText(health.at("fixed_recently"));
     const auto errors = health.at("unattended_error_count").get<std::uint64_t>();
     const auto warnings = health.at("unattended_warning_count").get<std::uint64_t>();
     if (!findings.empty())

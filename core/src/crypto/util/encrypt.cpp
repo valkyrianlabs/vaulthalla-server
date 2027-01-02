@@ -2,6 +2,7 @@
 #include "crypto/util/Gcm.hpp"
 #include "log/Registry.hpp"
 #include "config/Registry.hpp"
+#include "diag/Reason.hpp"
 
 #include <sodium.h>
 #include <openssl/evp.h>
@@ -190,7 +191,7 @@ std::vector<uint8_t> decrypt_aes256_gcm(
     }
 
     if (ciphertext_with_tag.size() < AES_TAG_SIZE)
-        throw std::runtime_error("Decryption failed: ciphertext shorter than its authentication tag");
+        throw vh::diag::Error(vh::diag::Code::IntegrityMismatch, "Decryption failed: ciphertext shorter than its authentication tag");
 
     if (!is_aes_gcm_supported())
         throw std::runtime_error(aes_gcm_unavailable_reason());
@@ -201,7 +202,7 @@ std::vector<uint8_t> decrypt_aes256_gcm(
                     std::span<const uint8_t>(ciphertext_with_tag.data(), bodySize),
                     std::span<const uint8_t, AES_TAG_SIZE>(ciphertext_with_tag.data() + bodySize, AES_TAG_SIZE),
                     decrypted))
-        throw std::runtime_error("Decryption failed: authentication error");
+        throw vh::diag::Error(vh::diag::Code::IntegrityMismatch, "Decryption failed: authentication error");
     return decrypted;
 }
 
@@ -214,15 +215,15 @@ void decrypt_aes256_gcm_file(
     if (iv.size() != AES_IV_SIZE) throw std::invalid_argument("Invalid AES-GCM IV size");
 
     const auto total = std::filesystem::file_size(ciphertextPath);
-    if (total < AES_TAG_SIZE) throw std::runtime_error("Ciphertext shorter than its tag: " + ciphertextPath.string());
+    if (total < AES_TAG_SIZE) throw vh::diag::Error(vh::diag::Code::IntegrityMismatch, "Ciphertext shorter than its tag: " + ciphertextPath.string());
     const auto bodySize = total - AES_TAG_SIZE;
 
     std::ifstream in(ciphertextPath, std::ios::binary);
-    if (!in) throw std::runtime_error("Failed to open ciphertext file: " + ciphertextPath.string());
+    if (!in) throw vh::diag::Error(vh::diag::Code::DiskFailed, "Failed to open ciphertext file: " + ciphertextPath.string());
     std::array<unsigned char, AES_TAG_SIZE> tag{};
     in.seekg(static_cast<std::streamoff>(bodySize));
     in.read(reinterpret_cast<char*>(tag.data()), static_cast<std::streamsize>(tag.size()));
-    if (!in) throw std::runtime_error("Failed to read AES-GCM tag: " + ciphertextPath.string());
+    if (!in) throw vh::diag::Error(vh::diag::Code::DiskFailed, "Failed to read AES-GCM tag: " + ciphertextPath.string());
     in.seekg(0);
 
     EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
@@ -240,7 +241,7 @@ void decrypt_aes256_gcm_file(
         while (remaining > 0) {
             const auto chunk = static_cast<std::streamsize>(std::min<uintmax_t>(remaining, input.size()));
             in.read(reinterpret_cast<char*>(input.data()), chunk);
-            if (in.gcount() != chunk) throw std::runtime_error("Short read decrypting: " + ciphertextPath.string());
+            if (in.gcount() != chunk) throw vh::diag::Error(vh::diag::Code::IntegrityMismatch, "Short read decrypting: " + ciphertextPath.string());
             remaining -= static_cast<uintmax_t>(chunk);
 
             int outLen = 0;
@@ -253,7 +254,7 @@ void decrypt_aes256_gcm_file(
             throw std::runtime_error("AES-GCM tag setup failed");
         int finalLen = 0;
         if (EVP_DecryptFinal_ex(ctx, output.data(), &finalLen) != 1)
-            throw std::runtime_error("AES-GCM authentication failed: " + ciphertextPath.string());
+            throw vh::diag::Error(vh::diag::Code::IntegrityMismatch, "AES-GCM authentication failed: " + ciphertextPath.string());
         if (finalLen > 0) sink({output.data(), static_cast<std::size_t>(finalLen)});
         EVP_CIPHER_CTX_free(ctx);
     } catch (...) {

@@ -1284,7 +1284,7 @@ sync::rotation::Deps salvageDeps(const EnginePtr& engine, const std::shared_ptr<
                 (*states)[file->path.string()] = sync::rotation::stateOf(*file);
                 return bytes;
             } catch (const storage::ContentUnavailable& e) {
-                throw storage::ContentUnavailable(fmt::format("{} (estimate: 1 HEAD + 1 GET, {} bytes)", e.what(), stored));
+                throw storage::ContentUnavailable(fmt::format("{} (estimate: 1 HEAD + 1 GET, {} bytes)", e.what(), stored), e.reason());
             }
         };
         deps.remote->objectState = [states](const FileSP& file) -> std::optional<sync::rotation::EncryptionState> {

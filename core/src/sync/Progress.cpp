@@ -394,7 +394,7 @@ void Pass::removed() const noexcept {
     });
 }
 
-void Pass::finish(std::string status, std::string reason, const bool stopped) const noexcept {
+void Pass::finish(std::string status, std::string reason, std::optional<diag::Failure> failure) const noexcept {
     if (!registry_) return;
     registry_->change(id_, [&](auto& slot, auto& running, const auto& now) {
         auto shown = std::move(running.shown);
@@ -404,16 +404,13 @@ void Pass::finish(std::string status, std::string reason, const bool stopped) co
         shown.ended_at = now.wall;
         shown.status = std::move(status);
         shown.reason = shownError(std::move(reason));
+        shown.failure = std::move(failure);
         shown.moved = shown.done.bytes;
         const bool nothingHappened = shown.status == "success" && shown.total.files == 0 && shown.removals == 0;
         if (nothingHappened) {
             // It found nothing left to do, so what an earlier pass failed at is settled too.
             if (!shown.scoped && slot.last && (slot.last->status != "success" || slot.last->failed.files > 0)) slot.last.reset();
             return;
-        }
-        if (stopped) {   // what it had to leave failed only because it was stopped
-            std::ranges::replace(shown.states, State::Failed, State::NotDone);
-            shown.failed = {};
         }
         std::vector<Planned> failed;
         std::map<std::size_t, Detail> details;

@@ -15,7 +15,7 @@ void vh::db::Connection::initPreparedOperations() const {
                    "(SELECT id FROM fs_entry WHERE vault_id = $1)");
 
     conn_->prepare("mark_operation_completed_and_update",
-                   "UPDATE operations SET status = $2, completed_at = NOW(), error = $3 WHERE id = $1");
+                   "UPDATE operations SET status = $2, completed_at = NOW(), error = $3, failure = $4::jsonb WHERE id = $1");
 
     conn_->prepare("delete_operation", "DELETE FROM operations WHERE id = $1");
 }

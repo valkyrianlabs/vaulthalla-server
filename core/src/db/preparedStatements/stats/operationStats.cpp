@@ -117,6 +117,7 @@ void vh::db::Connection::initPreparedOperationStats() const {
                     target,
                     destination_path AS path,
                     error,
+                    failure::text AS failure,
                     COALESCE(completed_at, created_at)::timestamptz AS occurred_at
                 FROM operations
                 WHERE status IN ('error', 'cancelled') OR error IS NOT NULL
@@ -129,6 +130,7 @@ void vh::db::Connection::initPreparedOperationStats() const {
                     'file' AS target,
                     target_path AS path,
                     error,
+                    failure::text AS failure,
                     COALESCE(completed_at, started_at) AS occurred_at
                 FROM share_upload
                 WHERE status IN ('failed', 'cancelled') OR error IS NOT NULL
@@ -151,6 +153,7 @@ void vh::db::Connection::initPreparedOperationStats() const {
                     target,
                     destination_path AS path,
                     error,
+                    failure::text AS failure,
                     COALESCE(completed_at, created_at)::timestamptz AS occurred_at
                 FROM operations
                 WHERE status = 'error'
@@ -164,6 +167,7 @@ void vh::db::Connection::initPreparedOperationStats() const {
                     'file' AS target,
                     target_path AS path,
                     error,
+                    failure::text AS failure,
                     COALESCE(completed_at, started_at) AS occurred_at
                 FROM share_upload
                 WHERE status = 'failed'
@@ -210,6 +214,7 @@ void vh::db::Connection::initPreparedOperationStats() const {
                     o.target,
                     o.destination_path AS path,
                     o.error,
+                    o.failure::text AS failure,
                     COALESCE(o.completed_at, o.created_at)::timestamptz AS occurred_at
                 FROM operations o
                 JOIN fs_entry fs ON fs.id = o.fs_entry_id
@@ -224,6 +229,7 @@ void vh::db::Connection::initPreparedOperationStats() const {
                     'file' AS target,
                     su.target_path AS path,
                     su.error,
+                    su.failure::text AS failure,
                     COALESCE(su.completed_at, su.started_at) AS occurred_at
                 FROM share_upload su
                 JOIN share_link sl ON sl.id = su.share_id

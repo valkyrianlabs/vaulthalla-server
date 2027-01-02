@@ -40,7 +40,7 @@ nlohmann::json unsilence(const Actor& actor, const std::string& cls, const std::
 
 // One of them (ws model HealthEvent). What doesn't apply to its kind is unset.
 struct TimelineEvent {
-    std::string kind{};   // server_started | version_changed | finding_opened | finding_severity_changed | finding_cleared | sync_failed | config_changed
+    std::string kind{};   // server_started | version_changed | finding_opened | finding_severity_changed | finding_cleared | sync_failed | config_changed | fix
     std::uint64_t at = 0;
     std::string message{};
     std::optional<std::string> severity{}, previousSeverity{};
@@ -65,6 +65,9 @@ struct EventsRequest {
 // severity or cleared, syncs that failed, and configuration changes. The last need admin.audits.view besides: without it they
 // are left out, and `omitted` says so. Nearness in time is all it tells, never a cause.
 [[nodiscard]] nlohmann::json events(const Actor& actor, const EventsRequest& request);
+
+// An audit message of a changed setting as the events tell it: without the tag of the code that wrote it.
+[[nodiscard]] std::string changeText(const std::string& message);
 
 inline constexpr std::uint64_t kDefaultEvents = 100;
 inline constexpr std::uint64_t kMaxEvents = 500;

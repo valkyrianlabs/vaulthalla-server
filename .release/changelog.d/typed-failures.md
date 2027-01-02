@@ -1,0 +1,4 @@
+- Failed and stalled sync runs, their failed operations, moves, copies and share uploads record why as data: step, stable code, cause, whether a retry can help, the provider's status, code and request id (migration 229)
+- stats.vault.sync.runs, stats.vault.sync, recent_operation_errors, sync_state and health subjects: new failure and failed_operations (capability diag.failures)
+- vh vault sync runs, vh health: failures in words with their code, the recorded message below
+- docs: every failure code with its meaning and what to do (admin/failure-codes)

@@ -47,7 +47,8 @@ own directory, for `walk.mjs`.
 the same as the pages.
 
 Other trouble: write a line such as `archive slow:50000` into `$S/mode`; `fakes3.py` lists the modes and reads the file on every
-request. Stopping `fakes3` and starting it again empties every bucket, and each vault then says that its bucket isn't the one it knew.
+request. Stopped with SIGTERM and started again with the same mode file and port, it still has its buckets, as after an outage; killed,
+it has none, and each vault then says that its bucket isn't the one it knew.
 `sudo bash $D/inst.sh status` says what runs, `restart [--kill]` stops and starts the daemon on the same data.
 Ports: `WEB_PORT`, `PROXY_PORT`, `S3_PORT`, `DEVICE_PORT`; a second instance: `VHI_RUN=/tmp/<name>`. Set them for every script alike,
 and `BASE` for `walk.mjs`.

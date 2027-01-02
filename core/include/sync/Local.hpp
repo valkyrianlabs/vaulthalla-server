@@ -1,6 +1,7 @@
 #pragma once
 
 #include "concurrency/Task.hpp"
+#include "diag/Failure.hpp"
 #include "fs/Fwd.hpp"
 #include "sync/model/Throughput.hpp"
 #include "storage/Fwd.hpp"
@@ -27,6 +28,7 @@ namespace vh::sync {
 struct Stage {
     const char* name;
     std::function<void()> fn;
+    diag::Stage step{diag::Stage::Unknown};   // what a failure that doesn't say where it happened is put down to
 };
 
 struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
@@ -36,6 +38,7 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
     std::atomic<bool> runningFlag{false};
     bool runNowFlag{false};
     std::atomic<bool> interruptFlag{false};
+    std::atomic<bool> quietWork_{false};
     std::shared_ptr<model::Event> event;
     uint8_t trigger{1};
     mutable std::mutex runNowMutex_;
@@ -70,6 +73,8 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
     [[nodiscard]] vault::model::RemoteRef remoteRef() const;
 
     [[nodiscard]] bool isRunning() const;
+    // At work that may take hours without a word (re-encrypting for a key rotation, emptying the trash): its silence means nothing.
+    [[nodiscard]] bool quietWork() const { return quietWork_.load(); }
 
     // The task has no further run. Replaced: one under way ends at its next stage. Anything else ends it now: what waits is left, and
     // the requests that run are broken off.
@@ -110,7 +115,7 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
     void startTask();
     void processSharedOps();
     [[nodiscard]] bool markBudgetExceededIfAny() const;
-    void handleError(const std::string& message) const;
+    void handleError(const std::string& message, const diag::Reason& why = {}, diag::Stage at = diag::Stage::Unknown) const;
     // An exception that escaped the pass's stages (startTask included): logged and recorded as the pass's error.
     void recordEscapedException(std::exception_ptr error) const;
     // A run that failed, or left something, because somebody stopped it is cancelled.

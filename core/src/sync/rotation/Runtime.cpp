@@ -204,7 +204,7 @@ uint32_t storeObject(const storage::CloudEngine& cloud, const FileSP& file, cons
     // Publishing the file's content writes its key: local versioning's backlog goes first, as for a sync upload
     // (recovery/local/Backlog). A replay that can't be sent fails this file's rotation; the next pass retries.
     if (const auto replay = recovery::local::backlog::replayBeforeUpload(cloud, *file); replay.blocked)
-        throw std::runtime_error("earlier versions could not be replayed upstream first: " +
+        throw diag::Error(replay.why, "earlier versions could not be replayed upstream first: " +
                                  replay.error.value_or("unknown"));
     const bool several = cloud.remotes().size() > 1;
     const auto targets = several ? cloud.storeOrder(*file, stayReadable)
@@ -276,7 +276,7 @@ std::optional<Remote> remoteFor(const std::shared_ptr<storage::Engine>& engine) 
         // Publishing the file's content writes its key: local versioning's backlog goes first, as for a sync upload
         // (recovery/local/Backlog). A replay that can't be sent fails this file's rotation; the next pass retries.
         if (const auto replay = recovery::local::backlog::replayBeforeUpload(*cloud, *file); replay.blocked)
-            throw std::runtime_error("earlier versions could not be replayed upstream first: " +
+            throw diag::Error(replay.why, "earlier versions could not be replayed upstream first: " +
                                      replay.error.value_or("unknown"));
         cloud->upload(cloud->onlyRemote(), file, bytes, isCiphertext);
         // opaque_v1: the index row (and so the next manifest) names the object the bucket now holds. Path-keyed

@@ -70,7 +70,8 @@ std::vector<WsModel> vaultModels() {
              "unknown: no sync has succeeded yet, sync is off, or the syncs stop for what another finding reports."),
          integer("since").nullable().desc("Unix seconds: when the first failed or stopped sync in a row began. null for ok and unknown."),
          str("reason").nullable().desc("The server's reason in one line. null when there is none, or when the caller may read neither the "
-                                       "vault's sync runs nor the health findings.")}));
+                                       "vault's sync runs nor the health findings."),
+         object("failure", "Failure").opt().nullable().desc("The same as data, for the same people.")}));
 
     out.push_back(model("VaultManifestStatus",
         "The encrypted manifest of an opaque_v1 vault (db::query::sync::ManifestApply::status): the recorded root, an "

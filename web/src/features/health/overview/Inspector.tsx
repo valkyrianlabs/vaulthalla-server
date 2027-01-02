@@ -4,12 +4,15 @@
 // can be done, and the actions. What the server didn't send has no heading and no sentence.
 
 import React, { useMemo } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { StatusChip } from '@/components/ui/StatusChip'
 import { ChevronRightIcon, CircleCheckIcon } from '@/components/ui/icons'
 import { useHelloCapability } from '@/lib/hello'
 import { CommandCopy } from '@/features/vaults/CommandCopy'
 import { TimeSeriesChart } from '@/features/health/charts'
+import { failureOf } from '@/features/health/failure'
+import { FailureSaid } from '@/features/health/FailureSaid'
 import { FINDINGS_COPY } from '@/features/health/findings/copy'
 import { LATER_COPY as C } from '@/features/health/findings/laterCopy'
 import { limitText, subjectGroups, subjectHref, subjectName, valueText, whyOf, windowText } from '@/features/health/findings/evidence'
@@ -22,10 +25,14 @@ import { SideHeading, SidePanel } from '@/features/health/overview/SidePanel'
 import { CHECKS, checkIdOf } from '@/features/health/overview/checks'
 import { RollingText } from '@/components/ui/RollingText'
 import { useVaultLinks } from '@/features/health/vaultLinks'
+import { Remedies } from '@/features/health/remedies'
 import { BEFORE_SECONDS, beforeOpening } from '@/features/health/trends/moments'
 import { Happened, useEvents } from '@/features/health/trends/Happened'
 import { trendFor } from '@/features/health/trends/find'
 import { DAY_SECONDS, type DayTrends } from '@/features/health/trends/series'
+
+// What is most likely behind it (capability diag.likely). Apart: the vault's page shows findings, too.
+const Likely = dynamic(() => import('@/features/health/likely/Likely'))
 
 // What happened in the hour before it opened (capability health.evidence). Asked once, when somebody looks at the finding.
 const Around = ({ finding, openedAt, health }: { finding: Finding; openedAt: number; health: HealthFindings }) => {
@@ -101,6 +108,9 @@ const Body = ({
         </dl>
       ) : null}
 
+      {(finding as { likely?: unknown }).likely ? <Likely finding={finding} /> : null}
+      <Remedies finding={finding} cls={finding.class} health={health} />
+
       {trend ? (
         <figure className="rounded-card border border-line px-3 pt-3 pb-1.5" data-testid="inspector-chart">
           <figcaption className="mb-1.5 flex items-baseline justify-between gap-3 text-xs text-fg-subtle">
@@ -133,6 +143,7 @@ const Body = ({
           <ul className="divide-y divide-line border-y border-line text-sm" data-testid="inspector-subjects">
             {subjectGroups(why.subjects).map((group, i) => {
               const { at, detail } = group[0]
+              const failure = failureOf(group[0].failure)
               return (
                 <li key={i} className="py-2">
                   <div className="flex items-baseline justify-between gap-3">
@@ -152,7 +163,13 @@ const Body = ({
                     </span>
                     {at ? <span className="shrink-0 text-xs text-fg-subtle tabular">{momentText(at)}</span> : null}
                   </div>
-                  {detail ? <p className="mt-0.5 break-words text-fg-muted">{detail}</p> : null}
+                  {failure ? (
+                    <div className="mt-0.5 text-fg-muted">
+                      <FailureSaid failure={failure} line={detail} />
+                    </div>
+                  ) : detail ? (
+                    <p className="mt-0.5 break-words text-fg-muted">{detail}</p>
+                  ) : null}
                 </li>
               )
             })}
@@ -258,7 +275,7 @@ export default function Inspector({
           </>
         ) : null
       }>
-      {finding ? <Body finding={finding} health={health} overview={overview} trends={trends} trendsPending={trendsPending} explore={explore} /> : null}
+      {finding ? <Body finding={finding} health={health} overview={overview} trends={trends} trendsPending={trendsPending} explore={explore} /> : <Remedies finding={undefined} cls={cls} health={health} />}
     </SidePanel>
   )
 }

@@ -1,0 +1,8 @@
+- Fixed: S3 HEAD, LIST, DELETE, COPY, multipart start, completion and abort, and downloads had no timeout; each ends after 60 s without a byte (copy and completion 10 min)
+- Fixed: a changed API key reached a vault's syncs only with the next five-minute look at the vaults
+- Fixed: failures of a download or a listing keep what only the response's headers say: the region of a redirect and the request id
+- Fixed: the likely cause weighs changed settings and API keys per vault, by what failed in that vault and since when
+- ws: failure in the last pass of sync.status and sync.progress (capability diag.failures)
+- vh diag logs keeps .vaulthalla/root, .vaulthalla/index-v1.json and CURL=<n>
+- Health findings and vh diag no longer slow down with a long history of failed syncs (200,000 runs: 2.5 s to 0.6 s)
+- vh diag says "Not enough to go on." for failures an older server recorded without a code, and no longer for a finding that says its reason itself

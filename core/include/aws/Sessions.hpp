@@ -39,7 +39,11 @@ public:
         Certificate,   // this side could not produce a usable certificate
     };
     SessionError(Kind kind, const std::string& code, const std::string& message)
-        : ContentUnavailable(message), kind_(kind), code_(code) {}
+        : ContentUnavailable(message, {.code = kind == Kind::Refused       ? diag::Code::AwsSignInRefused
+                                               : kind == Kind::Unreachable ? diag::Code::AwsSignInUnreachable
+                                                                           : diag::Code::AwsCertificate,
+                                       .upstream = diag::upstream(0, code)}),
+          kind_(kind), code_(code) {}
     [[nodiscard]] Kind kind() const noexcept { return kind_; }
     [[nodiscard]] const std::string& code() const noexcept { return code_; }   // "AccessDeniedException", ...
 
@@ -121,6 +125,9 @@ private:
     std::condition_variable changed_;
     std::map<std::string, std::shared_ptr<Entry>> entries_;
 };
+
+// Where CreateSession is asked: "rolesanywhere.eu-west-1.amazonaws.com".
+[[nodiscard]] std::string createSessionHost(const RolesAnywhere& config);
 
 // SES email's configuration as sessions are created for it: the settings file holds everything but the common name of a
 // managed certificate, which follows from this node's id.

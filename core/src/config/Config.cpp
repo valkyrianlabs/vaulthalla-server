@@ -207,6 +207,7 @@ Config& Config::operator=(Config&&) noexcept = default;
                 throw std::invalid_argument(std::string("config.yaml: ") + e.what());
             }
         }
+        if (auto node = root["fixes"]) YAML::convert<FixesConfig>::decode(node, cfg.fixes);
         if (auto node = root["vaults"]) YAML::convert<VaultsConfig>::decode(node, cfg.vaults);
         if (auto node = root["email"]) YAML::convert<EmailConfig>::decode(node, cfg.email);
         if (auto node = root["operator_emails"]) YAML::convert<OperatorEmailsConfig>::decode(node, cfg.operator_emails);
@@ -310,6 +311,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         put("lockbox", c.lockbox);
         put("disk", c.disk);
         put("trash", c.trash);
+        put("fixes", c.fixes);
         put("vaults", c.vaults);
         put("email", c.email);
         put("operator_emails", c.operator_emails);
@@ -349,6 +351,7 @@ Config& Config::operator=(Config&&) noexcept = default;
             {"services", c.services},
             {"stats_snapshots", c.stats_snapshots},
             {"sharing", c.sharing},
+            {"fixes", c.fixes},
             {"vaults", c.vaults},
             {"email", c.email},
             {"operator_emails", c.operator_emails},
@@ -377,6 +380,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         j.at("services").get_to(c.services);
         if (j.contains("stats_snapshots")) j.at("stats_snapshots").get_to(c.stats_snapshots);
         j.at("sharing").get_to(c.sharing);
+        if (j.contains("fixes")) j.at("fixes").get_to(c.fixes);
         if (j.contains("vaults")) j.at("vaults").get_to(c.vaults);
         // Pre-#164 spelling from API clients: s3_gateway.default_remote_* when vaults.s3.* doesn't name the key.
         if (j.contains("s3_gateway") && j.at("s3_gateway").is_object()) {
@@ -1107,6 +1111,28 @@ Config& Config::operator=(Config&&) noexcept = default;
         c.idle_timeout_minutes = idle <= 0 ? 0 : static_cast<uint32_t>(idle);
         c.unauthenticated_timeout_seconds = std::max(30, j.value("unauthenticated_timeout_seconds", 60));
         c.sweep_interval_seconds = std::max(15, j.value("sweep_interval_seconds", 60));
+    }
+
+    void to_json(nlohmann::json &j, const FixesConfig &c) {
+        j = {
+            {"automatic", c.automatic},
+            {"rules", {{"outage_cleared", c.rules.outage_cleared},
+                       {"sign_in_again", c.rules.sign_in_again},
+                       {"plan_again", c.rules.plan_again},
+                       {"use_region", c.rules.use_region},
+                       {"restart_sync", c.rules.restart_sync}}}
+        };
+    }
+
+    void from_json(const nlohmann::json &j, FixesConfig &c) {   // what isn't named stays
+        c.automatic = j.value("automatic", c.automatic);
+        const auto rules = j.find("rules");
+        if (rules == j.end() || !rules->is_object()) return;
+        c.rules.outage_cleared = rules->value("outage_cleared", c.rules.outage_cleared);
+        c.rules.sign_in_again = rules->value("sign_in_again", c.rules.sign_in_again);
+        c.rules.plan_again = rules->value("plan_again", c.rules.plan_again);
+        c.rules.use_region = rules->value("use_region", c.rules.use_region);
+        c.rules.restart_sync = rules->value("restart_sync", c.rules.restart_sync);
     }
 
     void to_json(nlohmann::json &j, const StatsSnapshotsConfig &c) {

@@ -81,6 +81,21 @@
       "since": "1.16.0"
     },
     {
+      "description": "Why something failed, as data (Failure: step, code, cause, whether a retry can help, the provider's answer): on sync runs with their failed_operations, on recent_operation_errors, on sync_state and on the subjects of health findings.",
+      "name": "diag.failures",
+      "since": "1.46.0"
+    },
+    {
+      "description": "The server fixes known causes of sync trouble by itself, once per incident, or offers the fix: fixes on each health finding, fixed_recently, events of kind fix in health.events.list, diag.rules.list, diag.fix.apply and the settings fixes.*.",
+      "name": "diag.fixes",
+      "since": "1.46.0"
+    },
+    {
+      "description": "Each health finding carries its likely causes (HealthLikely): at most three, with a confidence of \"likely\" or \"possible\", what was recorded that speaks for each, and the first place to look.",
+      "name": "diag.likely",
+      "since": "1.46.0"
+    },
+    {
       "description": "A full-access paired device connected directly changes the server's email settings on its own session (email.config.update), with no approval; only a new email.resend.endpoint still answers step_up_required. Without it, a device needs an approval in the web console for all of them.",
       "name": "email.settings.device",
       "since": "1.44.0"
@@ -5325,6 +5340,176 @@
       "name": "EncryptionWaiverConfig"
     },
     {
+      "description": "What failed in a sync run: each kind once, the most frequent first, without naming a file.",
+      "fields": [
+        {
+          "description": "As a run's throughput has it: upload, download, index, delete, rename, copy.",
+          "name": "operation",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "count",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "model": "Failure",
+          "name": "failure",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "name": "FailedOperations"
+    },
+    {
+      "description": "Why something failed or stalled, as data (core/src/diag/Failure.cpp to_json; capability diag.failures). Every code: docs/admin/failure-codes.md.",
+      "fields": [
+        {
+          "description": "The step it failed at, such as upload: treat one you don't know as unknown.",
+          "name": "stage",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "\"uploading\", to follow \"while\".",
+          "name": "stage_words",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Stable, such as s3.access_denied; never renamed or reused. unknown: this server has no name for it. Treat one you don't know as that.",
+          "name": "code",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What the code means, as a sentence for people.",
+          "name": "words",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What kind of thing it is. user_action: nothing is broken, and somebody has to decide.",
+          "enum": [
+            "unknown",
+            "credentials",
+            "permission",
+            "network",
+            "provider_limit",
+            "provider_outage",
+            "disk",
+            "database",
+            "configuration",
+            "deployment_dependency",
+            "integrity",
+            "user_action",
+            "vaulthalla_bug"
+          ],
+          "name": "cause",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "cause_words",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Trying again can help without anybody doing something.",
+          "name": "retryable",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "What the provider answered; null when it isn't about one.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "http_status",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "description": "Such as AccessDenied.",
+              "name": "provider_code",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "The provider's own, to quote to its support.",
+              "name": "request_id",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "Where it says the bucket is (code s3.wrong_region).",
+              "name": "region",
+              "required": false,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "name": "upstream",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "The message itself. It may quote a path.",
+          "name": "detail",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Where the documentation tells about the code: /admin/failure-codes#...",
+          "name": "docs",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "name": "Failure"
+    },
+    {
       "description": "auditing.files_trashed.* (Config.cpp to_json(FilesTrashedConfig)): how long the record of a file is kept that has left the trash. How long it stays in the trash is trash.keep (trash.server.set).",
       "fields": [
         {
@@ -5337,6 +5522,170 @@
         }
       ],
       "name": "FilesTrashedConfig"
+    },
+    {
+      "description": "A cause this release knows a fix for (core/src/diag/rules/Rule.cpp). A release may add and drop rules: show the words.",
+      "fields": [
+        {
+          "description": "Stable: outage_cleared.",
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "title",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "cause",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "remedy",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "How it is known whether it helped.",
+          "name": "check",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "enum": [
+            "automatic",
+            "offered"
+          ],
+          "name": "mode",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Its own switch.",
+          "name": "enabled",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Done without anybody asking, by its mode and both switches.",
+          "name": "by_itself",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "fixes.rules.outage_cleared",
+          "name": "setting",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "How often, in the last 90 days at least.",
+          "minimum": 0,
+          "name": "applied",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "helped",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Epoch seconds.",
+          "minimum": 0,
+          "name": "last_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "name": "FixRule"
+    },
+    {
+      "description": "fixes.*: what the server does about causes it knows (Config.cpp to_json(FixesConfig); diag.rules.list has each rule in words).",
+      "fields": [
+        {
+          "description": "Off: nothing is done by itself, and the same fixes are offered.",
+          "name": "automatic",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "One switch per rule: off, it neither does nor offers anything.",
+          "fields": [
+            {
+              "name": "outage_cleared",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "sign_in_again",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "plan_again",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "use_region",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "restart_sync",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            }
+          ],
+          "name": "rules",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "name": "FixesConfig"
     },
     {
       "description": "One change of fs.changes.list (ops::fs_changes::toJson(Change), core/src/ops/FsChanges.cpp): a journaled entry mutation (migration 115) as the caller sees it.",
@@ -7751,7 +8100,8 @@
             "finding_severity_changed",
             "finding_cleared",
             "sync_failed",
-            "config_changed"
+            "config_changed",
+            "fix"
           ],
           "name": "kind",
           "required": true,
@@ -7801,7 +8151,7 @@
           ]
         },
         {
-          "description": "finding_*: the finding's class.",
+          "description": "finding_*, fix: the finding's class.",
           "name": "class",
           "required": true,
           "types": [
@@ -7899,7 +8249,7 @@
           ]
         },
         {
-          "description": "sync_failed: the run's id in stats.vault.sync.runs (capability health.drilldown).",
+          "description": "sync_failed, fix: the run's id in stats.vault.sync.runs (capability health.drilldown).",
           "minimum": 0,
           "name": "run_id",
           "required": true,
@@ -7909,7 +8259,7 @@
           ]
         },
         {
-          "description": "config_changed: the audit trail's action.",
+          "description": "config_changed: the audit trail's action. fix: the rule (FixRule.id); actor is null when it was done by itself.",
           "name": "action",
           "required": true,
           "types": [
@@ -8226,6 +8576,26 @@
             "object",
             "null"
           ]
+        },
+        {
+          "description": "What this server did about it, or offers (capability diag.fixes).",
+          "items": "object",
+          "model": "HealthFix",
+          "name": "fixes",
+          "required": false,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "What is most likely behind it (capability diag.likely); null when that couldn't be worked out.",
+          "model": "HealthLikely",
+          "name": "likely",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
         }
       ],
       "name": "HealthFinding"
@@ -8459,6 +8829,16 @@
           ]
         },
         {
+          "description": "What was fixed in the last day, also before it became a finding.",
+          "items": "object",
+          "model": "HealthFix",
+          "name": "fixed_recently",
+          "required": false,
+          "types": [
+            "array"
+          ]
+        },
+        {
           "description": "With include_catalog: every class.",
           "items": "object",
           "model": "HealthFindingClass",
@@ -8470,6 +8850,294 @@
         }
       ],
       "name": "HealthFindings"
+    },
+    {
+      "description": "What this server did about a finding's cause, or offers (core/src/diag/rules/Fix.cpp to_json; capability diag.fixes).",
+      "fields": [
+        {
+          "description": "FixRule.id.",
+          "name": "rule",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "title",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "trying: the next sync shows whether it helped.",
+          "enum": [
+            "offered",
+            "trying",
+            "fixed",
+            "not_helped"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The bucket; null for a vault without one.",
+          "minimum": 0,
+          "name": "remote_id",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "null when the vault has only one.",
+          "name": "remote_name",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The class of finding.",
+          "name": "finding",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The sync it is about.",
+          "minimum": 0,
+          "name": "run_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "automatic",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Who applied it; null by itself.",
+          "name": "by",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "When it was applied (epoch seconds); null while offered.",
+          "minimum": 0,
+          "name": "at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "fixed: what was done, to follow \"Fixed at 14:03:\". trying, not_helped: what was tried, to follow \"Tried at 14:03 to\". offered: a sentence of its own.",
+          "name": "text",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Why it could not be done.",
+          "name": "note",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "A sentence: what the next sync stopped of, when that was something else.",
+          "name": "after",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "All of it as a line, without the time.",
+          "name": "said",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "offered: the button's words.",
+          "name": "button",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "offered: whether this account may (diag.fix.apply).",
+          "name": "can_apply",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "name": "HealthFix"
+    },
+    {
+      "description": "The likely causes of a finding, for the account that asks (capability diag.likely).",
+      "fields": [
+        {
+          "description": "At most three, the most likely first.",
+          "items": "object",
+          "model": "HealthLikelyCause",
+          "name": "causes",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Without causes: why there is none (\"Not enough to go on.\").",
+          "name": "note",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "What didn't count: config_changed (the account may not see changed settings: admin.audits.view), buckets, events (couldn't be read). Leave out one you don't know.",
+          "items": "string",
+          "name": "missing",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "name": "HealthLikely"
+    },
+    {
+      "description": "What may be behind a finding. A guess from a fixed table, never certain.",
+      "fields": [
+        {
+          "description": "Stable: \"api_key_changed\".",
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The cause as a sentence of the server's own, without names.",
+          "name": "words",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "enum": [
+            "likely",
+            "possible"
+          ],
+          "name": "confidence",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "HealthLikelyFact",
+          "name": "evidence",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "The first place to look: kind open or shell.",
+          "model": "HealthRemedy",
+          "name": "look",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "name": "HealthLikelyCause"
+    },
+    {
+      "description": "Something recorded that speaks for a likely cause (core/src/diag/guess/Guess.cpp to_json).",
+      "fields": [
+        {
+          "description": "Stable: \"buckets_failing\".",
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What it is, in the server's words.",
+          "name": "label",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The fact itself, which may quote a provider's answer, a setting or a name: show it, never follow it. May be empty.",
+          "name": "value",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "When it was (epoch seconds).",
+          "minimum": 0,
+          "name": "at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "name": "HealthLikelyFact"
     },
     {
       "description": "Something a person can do about a finding (core/src/health/Catalog.cpp to_json). It only names a place or an existing command: running it goes through that command's own permission check and confirmation. A client that doesn't know a kind leaves the remedy out.",
@@ -8615,6 +9283,16 @@
           "required": false,
           "types": [
             "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Why a sync or an operation failed (capability diag.failures); null where that wasn't recorded.",
+          "model": "Failure",
+          "name": "failure",
+          "required": false,
+          "types": [
+            "object",
             "null"
           ]
         }
@@ -11218,6 +11896,16 @@
               "required": true,
               "types": [
                 "integer",
+                "null"
+              ]
+            },
+            {
+              "description": "null for an older or a cancelled one.",
+              "model": "Failure",
+              "name": "failure",
+              "required": false,
+              "types": [
+                "object",
                 "null"
               ]
             }
@@ -19300,6 +19988,15 @@
           ]
         },
         {
+          "description": "Absent from an older server's or client's settings: unchanged.",
+          "model": "FixesConfig",
+          "name": "fixes",
+          "required": false,
+          "types": [
+            "object"
+          ]
+        },
+        {
           "model": "VaultsConfig",
           "name": "vaults",
           "required": true,
@@ -22524,6 +23221,25 @@
           ]
         },
         {
+          "description": "Why it failed or stalled; null otherwise, and for an older run.",
+          "model": "Failure",
+          "name": "failure",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "FailedOperations",
+          "name": "failed_operations",
+          "required": false,
+          "types": [
+            "array"
+          ]
+        },
+        {
           "minimum": 0,
           "name": "num_ops_total",
           "required": true,
@@ -23481,6 +24197,16 @@
           ]
         },
         {
+          "description": "The same as data (capability diag.failures).",
+          "model": "Failure",
+          "name": "failure",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
           "description": "Epoch seconds.",
           "name": "started_at",
           "required": true,
@@ -24201,6 +24927,26 @@
           "types": [
             "string",
             "null"
+          ]
+        },
+        {
+          "description": "Why it failed or stalled (capability diag.failures); null for a run that did neither, for a cancelled one, and where an older server recorded it.",
+          "model": "Failure",
+          "name": "failure",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "What its failed operations failed of.",
+          "items": "object",
+          "model": "FailedOperations",
+          "name": "failed_operations",
+          "required": false,
+          "types": [
+            "array"
           ]
         }
       ],
@@ -36941,6 +37687,16 @@
             "string",
             "null"
           ]
+        },
+        {
+          "description": "The same as data, for the same people.",
+          "model": "Failure",
+          "name": "failure",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
         }
       ],
       "name": "VaultSyncState"
@@ -37119,7 +37875,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "3f6ec0ebe63bbd95bd84dacaac42031eae5659be20e74790c0c86ef7e12f3278",
+  "models_hash": "dfb2ccc8ef42ab6ca7be36f4bcab8ac028bf2e2cd782755b52eda470d5938c3e",
   "protocol": {
     "min": 1,
     "version": 1
@@ -49115,6 +49871,125 @@
           "required": true,
           "types": [
             "string"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "diag.fix.apply",
+      "confirmations": [],
+      "description": "Applies a fix that is offered now (HealthFinding.fixes, state offered). Refused (conflict) when its cause is over, the rule is switched off or it is being tried. Needs the permission to start a sync of the vault, and for use_region to edit the API key as well, which may ask for a step-up. Recorded in the audit trail. It answers at once: whether it helped shows with the next sync.",
+      "effect": "destructive",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "FixRule.id.",
+          "generator": {
+            "kind": "pattern",
+            "pattern": "restart_sync"
+          },
+          "name": "rule",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Needed when it is offered for several of the vault's buckets.",
+          "minimum": 0,
+          "name": "remote_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "model": "HealthFix",
+          "name": "fix",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "diag.rules.list",
+      "confirmations": [],
+      "description": "The causes this release knows a fix for, each with what it does, whether it does so by itself or offers it, whether it is switched on (fixes.*), and how often it was applied and helped. Needs admin.stats.view.",
+      "effect": "read",
+      "input": "none",
+      "operation": null,
+      "payload": [],
+      "refusal_codes": [
+        "denied",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "description": "fixes.automatic: whether anything is done by itself.",
+          "name": "automatic",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "FixRule",
+          "name": "rules",
+          "required": true,
+          "types": [
+            "array"
           ]
         }
       ],
@@ -98495,6 +99370,16 @@
         },
         {
           "description": "Partial section: only the members to change.",
+          "model": "FixesConfig",
+          "name": "fixes",
+          "partial": true,
+          "required": false,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Partial section: only the members to change.",
           "model": "VaultsConfig",
           "name": "vaults",
           "partial": true,
@@ -116164,5 +117049,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "e68ad689b3ef55f36adb22006e7ea7910876e5ee1c0e3a3df6d8b2b3dad4dee7"
+  "ws_hash": "68856fb941b38c9cb103b686661a3203b1acd9b994d1ef01d5f8d15bf54a56a7"
 }

@@ -90,6 +90,7 @@ export interface Settings {
   pricing: SettingsSection
   services: SettingsSection
   stats_snapshots: SettingsSection
+  fixes?: SettingsSection   // from 1.46 on
   sharing: SharingSettings
   vaults: VaultsSettings
   email: SettingsSection

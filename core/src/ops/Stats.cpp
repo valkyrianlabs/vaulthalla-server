@@ -79,7 +79,9 @@ nlohmann::json syncRunJson(const db::query::sync::Event::Run& run) {
             {"bytes_down", run.bytes_down},
             {"error_code", orNull(run.error_code)},
             {"error_message", orNull(run.error_message)},
-            {"stall_reason", orNull(run.stall_reason)}};
+            {"stall_reason", orNull(run.stall_reason)},
+            {"failure", diag::orNull(run.failure)},
+            {"failed_operations", run.failed_operations}};
 }
 
 nlohmann::json syncRuns(const Actor& actor, const std::uint32_t vaultId, const SyncRunsRequest& request) {

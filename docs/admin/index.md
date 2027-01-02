@@ -56,6 +56,14 @@ Let Claude Code, Codex or another MCP client operate Vaulthalla with your permis
 The findings the server reports, and how to acknowledge and silence them.
 :::
 
+:::card[Automatic Fixes]{href="/admin/automatic-fixes" linkScope="title"}
+What the server does about failed syncs by itself, what it offers, and how to switch it off.
+:::
+
+:::card[Failure Codes]{href="/admin/failure-codes" linkScope="title"}
+Why a sync or an operation failed: every code, what it means and what to do.
+:::
+
 :::card[Linked Servers And Mirrored Vaults]{href="/mirroring" linkScope="title"}
 Link two servers and keep a copy of a vault on the second.
 :::

@@ -79,6 +79,8 @@ std::vector<WsModel> statsVaultModels() {
         statsUint("retry_attempt"),
         str("stall_reason").desc("\"\" when none."), str("error_code").desc("\"\" when none."),
         str("error_message").desc("\"\" when none."),
+        object("failure", "Failure").opt().nullable().desc("Why it failed or stalled; null otherwise, and for an older run."),
+        objectArray("failed_operations", "FailedOperations").opt(),
     };
     for (const auto* n : {"num_ops_total", "num_failed_ops", "num_conflicts", "bytes_up", "bytes_down",
                           "s3_list_requests", "s3_head_requests", "s3_get_requests", "s3_put_requests",
@@ -135,7 +137,10 @@ std::vector<WsModel> statsVaultModels() {
          statsUint("num_failed_ops"), statsUint("num_conflicts"), statsUint("bytes_up"), statsUint("bytes_down"),
          statsNullable(str("error_code")),
          statsNullable(str("error_message")).desc("For people: what failed, and the provider's status, code and message."),
-         statsNullable(str("stall_reason")).desc("Why it stalled; of a cancelled run, what ended it.")}));
+         statsNullable(str("stall_reason")).desc("Why it stalled; of a cancelled run, what ended it."),
+         object("failure", "Failure").opt().nullable().desc("Why it failed or stalled (capability diag.failures); null for a run that did "
+                                                            "neither, for a cancelled one, and where an older server recorded it."),
+         objectArray("failed_operations", "FailedOperations").opt().desc("What its failed operations failed of.")}));
 
     out.push_back(model("VaultSyncRuns", "A page of a vault's recorded sync runs, the newest first (ops::stats::syncRuns).",
         {statsUint("vault_id"), objectArray("runs", "SyncRun"), statsUint("limit").desc("As applied."),
@@ -274,7 +279,8 @@ std::vector<WsModel> statsSystemModels() {
                       str("id").opt().desc("The row's id, unique within its source (capability health.drilldown). A health "
                                            "finding's subject names the same row in record_id."),
                       str("operation"), str("status"), str("target"), str("path"),
-                      statsNullable(str("error")), statsNullable(statsUint("occurred_at"))}),
+                      statsNullable(str("error")), statsNullable(statsUint("occurred_at")),
+                      object("failure", "Failure").opt().nullable().desc("null for an older or a cancelled one.")}),
          statsCheckedAt()}));
 
     out.push_back(model("StorageVaultBackendStats",

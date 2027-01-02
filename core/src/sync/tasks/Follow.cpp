@@ -6,6 +6,7 @@
 #include "storage/CloudEngine.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/TransferObserver.hpp"
+#include "sync/Stop.hpp"
 #include "sync/model/Event.hpp"
 #include "sync/model/ScopedOp.hpp"
 
@@ -42,12 +43,18 @@ void Follow::operator()() {
         waits = std::current_exception();   // no failure: the pass says what it waits for
         shown.notDone();
     } catch (const storage::ContentArchived& e) {
+        if (op) op->failure = diag::failureOf(e, diag::Stage::Download);
         log::Registry::sync()->warn("[FollowTask] Not taken over: {} - {}", log::path(change.key), e.what());
         shown.notDone();
     } catch (const std::exception& e) {
-        if (op) op->error = e.what();
-        log::Registry::sync()->error("[FollowTask] The bucket's change of {} was not followed: {}", log::path(change.key), e.what());
-        shown.failed(e.what());
+        if (isCutOff(e, change.remote.ref())) {
+            if (op) op->cutOff();   // counted for the run (Local::processFutures)
+            shown.notDone();
+        } else {
+            if (op) op->failed(e, diag::Stage::Download);
+            log::Registry::sync()->error("[FollowTask] The bucket's change of {} was not followed: {}", log::path(change.key), e.what());
+            shown.failed(e.what());
+        }
     }
     op->stop();
     if (waits) promise.set_exception(waits);

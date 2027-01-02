@@ -13,6 +13,8 @@ import { ArrowRightIcon } from '@/components/ui/icons'
 import { formatBytes, formatDateTime, formatDuration, formatInt, formatMoney, formatRelative, titleCase } from '@/lib/format'
 import { plainError } from '@/lib/plainError'
 import type { Origin } from '@/features/health/beside'
+import { failureOf } from '@/features/health/failure'
+import { FailureSaid } from '@/features/health/FailureSaid'
 import { LATER_COPY } from '@/features/health/findings/laterCopy'
 import { momentText } from '@/features/health/findings/when'
 import { SideHeading, SidePanel } from '@/features/health/overview/SidePanel'
@@ -49,10 +51,10 @@ const Lines = ({ items }: { items: { key: string; main: React.ReactNode; sub?: R
   <ul className="divide-y divide-line border-y border-line text-sm">
     {items.map(({ key, main, sub, meta }) => (
       <li key={key} className="flex items-baseline justify-between gap-3 py-2">
-        <span className="min-w-0">
-          <span className="block break-words text-fg">{main}</span>
+        <div className="min-w-0">
+          <div className="break-words text-fg">{main}</div>
           {sub ? <span className="block text-xs break-words text-fg-subtle">{sub}</span> : null}
-        </span>
+        </div>
         {meta ? <span className="shrink-0 text-xs text-fg-subtle tabular">{meta}</span> : null}
       </li>
     ))}
@@ -193,12 +195,16 @@ const Activity = ({ readings: { activity, operations } }: Details) => {
       {errors.length ? (
         <Section title="What failed">
           <Lines
-            items={errors.map((e, i) => ({
-              key: `${i}`,
-              main: e.error ? plainError(e.error) : titleCase(e.status ?? 'error'),
-              sub: [titleCase(e.operation ?? 'operation'), e.path ?? e.target].filter(Boolean).join(' · '),
-              meta: realTimestamp(e.occurred_at) === null ? null : momentText(Number(e.occurred_at)),
-            }))}
+            items={errors.map((e, i) => {
+              const failure = failureOf(e.failure)
+              const line = e.error ? plainError(e.error) : titleCase(e.status ?? 'error')
+              return {
+                key: `${i}`,
+                main: failure ? <FailureSaid failure={failure} line={line} /> : line,
+                sub: [titleCase(e.operation ?? 'operation'), e.path ?? e.target].filter(Boolean).join(' · '),
+                meta: realTimestamp(e.occurred_at) === null ? null : momentText(Number(e.occurred_at)),
+              }
+            })}
           />
         </Section>
       ) : null}

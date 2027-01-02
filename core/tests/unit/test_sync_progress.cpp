@@ -272,13 +272,15 @@ TEST_F(SyncProgress, AMillionFailuresAreCountedAndAFewExplained) {
     EXPECT_NO_THROW((void)nlohmann::json(last.reason).dump());
 }
 
-TEST_F(SyncProgress, APauseLeavesNothingFailed) {
+TEST_F(SyncProgress, APauseFailsNothingItself) {
     const auto pass_ = begin();
     pass_.plan(files({1 * GB, 1 * GB}), 0, 8);
     pass_.transfer(0).start();
-    pass_.transfer(0).failed("the remote is paused");
-    pass_.finish("cancelled", "The bucket was paused.", true);
-    EXPECT_EQ(registry->read(kRemote).last->failed.files, 0u);
+    pass_.transfer(0).notDone();
+    pass_.transfer(1).start();
+    pass_.transfer(1).failed("the disk is full");
+    pass_.finish("cancelled", "The bucket was paused.");
+    EXPECT_EQ(registry->read(kRemote).last->failed.files, 1u) << "only what failed of something else";
 }
 
 TEST_F(SyncProgress, AnOldPassCannotReportIntoTheNextOne) {

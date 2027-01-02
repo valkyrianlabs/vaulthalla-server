@@ -107,6 +107,7 @@ std::vector<WsCommandUsage> pricingCommands();
 std::vector<WsCommandUsage> settingsCommands();
 std::vector<WsCommandUsage> auditCommands();
 std::vector<WsCommandUsage> healthCommands();
+std::vector<WsCommandUsage> diagFixCommands();   // diag.cpp
 std::vector<WsCommandUsage> trashCommands();
 std::vector<WsCommandUsage> emailCommands();
 std::vector<WsCommandUsage> deviceCommands();

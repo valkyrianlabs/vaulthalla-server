@@ -476,6 +476,25 @@ void refused(const Actor& actor, const std::string& settings, const vh::audit::O
 
 }
 
+std::vector<Setting> settingsNotDefault(const Config& now) {
+    const auto defaults = vh::config::markedSections(Config{});
+    std::vector<Setting> out;
+    for (const auto& change : vh::config::file::changes(defaults, vh::config::markedSections(now))) {
+        const auto usual = vh::config::file::at(defaults, change.path);
+        const bool told = !(usual && vh::config::isUntold(*usual)) && !(change.value && vh::config::isUntold(*change.value));
+        const auto name = change.name();
+        out.push_back({.name = name, .value = told ? valueInWords(change.value) : isUnset(change.value) ? "not set" : "set, its value is not told",
+                       .usual = told ? valueInWords(usual) : "", .told = told, .atStart = waitsForRestart(name)});
+    }
+    return out;
+}
+
+std::vector<Setting> differingSettings(const Actor& actor) {
+    requireActor(actor);
+    if (!actor->isSuperAdmin()) throw Denied("only super admins may see the settings");   // as ws settings.get
+    return settingsNotDefault(vh::config::Registry::get());
+}
+
 std::vector<ToldChange> changesInWords(const Config& was, const Config& now) { return toldBySection(changedSettings(was, now)); }
 
 void setGatewayRestartForTesting(std::function<void()> restart) { gatewayRestartForTesting = std::move(restart); }

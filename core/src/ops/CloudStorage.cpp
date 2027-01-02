@@ -354,7 +354,7 @@ void exchangeKey(Row& r, const cs::Linked& link, const std::string& provider, co
     // A vault already on its bucket picks the new key up (same API key row, new credentials).
     if (const auto& manager = runtime::Deps::get().storageManager) {
         const auto engine = manager->getEngine(r.vault_id);
-        if (engine && engine->vault && engine->vault->type == vault::model::VaultType::S3) manager->reloadEngine(r.vault_id);
+        if (engine && engine->vault && engine->vault->type == vault::model::VaultType::S3) manager->swapEngine(r.vault_id);
     }
 }
 

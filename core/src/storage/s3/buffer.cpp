@@ -3,6 +3,7 @@
 #include "storage/s3/TransferObserver.hpp"
 #include "storage/s3/curl/helpers.hpp"
 #include "log/Registry.hpp"
+#include "storage/s3/Reasons.hpp"
 
 #include <algorithm>
 
@@ -101,12 +102,9 @@ void Controller::uploadBufferWithMetadataConditional(
     const HttpResponse resp = performCurl([&](CURL* h) {
         curl_easy_setopt(h, CURLOPT_URL, url.c_str());
         curl_easy_setopt(h, CURLOPT_UPLOAD, 1L);
-        // Bounded, as a streamed GET is: a stalled provider fails the PUT instead of holding the pass forever. With a
-        // deadline (the manifest root) the whole request is bounded too; either way curl closes the connection, and
-        // the caller treats the outcome as unknown (a body sent in full may still be committed by the provider).
-        curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 30L);
-        curl_easy_setopt(h, CURLOPT_LOW_SPEED_LIMIT, 1L);
-        curl_easy_setopt(h, CURLOPT_LOW_SPEED_TIME, 60L);
+        // With a deadline (the manifest root) the whole request is bounded, not only its silence (curl::boundWait); either
+        // way curl closes the connection, and the caller treats the outcome as unknown (a body sent in full may still be
+        // committed by the provider).
         if (options.timeout) curl_easy_setopt(h, CURLOPT_TIMEOUT, static_cast<long>(std::max<long long>(1, options.timeout->count())));
         curl_easy_setopt(h, CURLOPT_HTTPHEADER, hdrs.get());
         curl_easy_setopt(h, CURLOPT_INFILESIZE_LARGE, static_cast<curl_off_t>(ctx.size));
@@ -140,9 +138,11 @@ void Controller::uploadBufferWithMetadataConditional(
             });
     });
 
+    if (resp.curl == CURLE_ABORTED_BY_CALLBACK) curl::http::throwIfCancelled();
     if (resp.http == 409 || resp.http == 412) {
         throw ConditionalRequestFailed(
-            fmt::format("Conditional S3 PUT failed for {} (HTTP {}): {}", key.string(), resp.http, resp.body));
+            fmt::format("Conditional S3 PUT failed for {} (HTTP {}): {}", key.string(), resp.http, resp.body),
+            reasons::ofAnswer(resp.http, resp.body, resp.hdr));
     }
     // The provider can't evaluate the condition at all (Backblaze B2: 501 NotImplemented for If-Match and
     // If-None-Match): nothing was written. Only a request that carried a condition can mean that.
@@ -150,10 +150,12 @@ void Controller::uploadBufferWithMetadataConditional(
         (resp.http == 501 || (resp.http == 400 && resp.body.find("<Code>NotImplemented</Code>") != std::string::npos))) {
         throw PreconditionsUnsupported(
             fmt::format("the bucket does not support conditional writes: PUT {} with {} answered HTTP {}", key.string(),
-                        ifMatch ? "If-Match" : "If-None-Match", resp.http));
+                        ifMatch ? "If-Match" : "If-None-Match", resp.http),
+            reasons::ofAnswer(501, resp.body, resp.hdr));
     }
 
-    if (!resp.ok()) throw std::runtime_error(
+    if (!resp.ok()) throw vh::diag::Error(
+        reasons::of(resp.curl, resp.http, resp.body, resp.hdr),
         fmt::format("Failed to upload buffer to S3 (HTTP {}): {}", resp.http, resp.body));
     recordPutResponse(resp.hdr);
 }
@@ -163,7 +165,7 @@ void Controller::downloadToBuffer(const std::filesystem::path& key, std::vector<
     recordRequest(RequestKind::Get);
 
     CURL* curl = curl_easy_init();
-    if (!curl) throw std::runtime_error("Failed to init curl for S3 download to buffer");
+    if (!curl) throw vh::diag::Error(vh::diag::Code::SystemResources, "Failed to init curl for S3 download to buffer");
 
     const auto [canonicalPath, url] = constructPaths(curl, key);
     const std::string payloadHash = "UNSIGNED-PAYLOAD";
@@ -199,6 +201,10 @@ void Controller::downloadToBuffer(const std::filesystem::path& key, std::vector<
         return bytes;
     });
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &writeCtx);
+    curl::boundWait(curl);
+    std::string answered;
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, curl::writeToString);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &answered);
     observeTransfer(curl);
 
     const CURLcode res = curl_easy_perform(curl);
@@ -208,11 +214,13 @@ void Controller::downloadToBuffer(const std::filesystem::path& key, std::vector<
 
     if (!writeCtx.budgetError.empty()) throw RequestBudgetExceeded(writeCtx.budgetError, writeCtx.budgetKind);
 
+    if (res == CURLE_ABORTED_BY_CALLBACK) curl::http::throwIfCancelled();
     if (res != CURLE_OK)
         log::Registry::cloud()->error("[S3Provider] downloadToBuffer failed for {}: CURL={} Response:\n{}",
                                         key.string(), res, curl_easy_strerror(res));
 
-    if (res != CURLE_OK) throw std::runtime_error(
+    if (res != CURLE_OK) throw vh::diag::Error(
+        reasons::ofTransport(res),
         fmt::format("Failed to download object from S3 to buffer: CURL error {}", res));
 
     // An error answer's body is never the object's content.
@@ -220,6 +228,6 @@ void Controller::downloadToBuffer(const std::filesystem::path& key, std::vector<
         const std::string body(outBuffer.begin(), outBuffer.begin() + static_cast<std::ptrdiff_t>(
                                                                           std::min<std::size_t>(outBuffer.size(), 4096)));
         outBuffer.clear();
-        throwGetFailed(key.string(), status, body);
+        throwGetFailed(key.string(), status, body, answered);
     }
 }

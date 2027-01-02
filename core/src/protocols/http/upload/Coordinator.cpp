@@ -367,10 +367,10 @@ void cleanupFile(UploadFileState& file) noexcept {
     }
 }
 
-void failShareUploadIfNeeded(const UploadFileState& file, const std::string& reason) noexcept {
+void failShareUploadIfNeeded(const UploadFileState& file, const std::string& reason, const vh::diag::Reason& why) noexcept {
     if (file.share_upload_id.empty()) return;
     try {
-        shareManager()->failUpload(file.share_principal_snapshot, file.share_upload_id, reason);
+        shareManager()->failUpload(file.share_principal_snapshot, file.share_upload_id, reason, why);
     } catch (...) {
     }
 }
@@ -396,7 +396,7 @@ void cleanupSession(
         if (markFilesFailed && file.status != FileStatus::Complete) file.status = FileStatus::Failed;
         if (removeTempFiles) cleanupFile(file);
         if (session->mode == UploadMode::Share && (failCompletedShareUploads || file.status != FileStatus::Complete))
-            failShareUploadIfNeeded(file, shareReason);
+            failShareUploadIfNeeded(file, shareReason, {.code = vh::diag::Code::UploadInterrupted});
     }
 }
 
@@ -570,13 +570,13 @@ Coordinator::FileStream::FileStream(FileStream&& other) noexcept : impl_(std::mo
 
 Coordinator::FileStream& Coordinator::FileStream::operator=(FileStream&& other) noexcept {
     if (this == &other) return *this;
-    if (impl_ && !impl_->finished && !impl_->failed) fail("http_upload_stream_replaced");
+    if (impl_ && !impl_->finished && !impl_->failed) fail("http_upload_stream_replaced", {.code = vh::diag::Code::UploadInterrupted});
     impl_ = std::move(other.impl_);
     return *this;
 }
 
 Coordinator::FileStream::~FileStream() {
-    if (impl_ && !impl_->finished && !impl_->failed) fail("http_upload_stream_abandoned");
+    if (impl_ && !impl_->finished && !impl_->failed) fail("http_upload_stream_abandoned", {.code = vh::diag::Code::UploadInterrupted});
 }
 
 bool Coordinator::FileStream::valid() const noexcept { return static_cast<bool>(impl_); }
@@ -627,7 +627,7 @@ nlohmann::json Coordinator::FileStream::finish() {
     return response;
 }
 
-void Coordinator::FileStream::fail(std::string reason) noexcept {
+void Coordinator::FileStream::fail(const std::string& reason, const vh::diag::Reason& why) noexcept {
     if (!impl_ || impl_->failed || impl_->finished) return;
     impl_->failed = true;
     try {
@@ -642,7 +642,7 @@ void Coordinator::FileStream::fail(std::string reason) noexcept {
         file.status = FileStatus::Failed;
         cleanupFile(file);
         if (impl_->manager && impl_->principal)
-            impl_->manager->failUpload(*impl_->principal, file.share_upload_id, reason);
+            impl_->manager->failUpload(*impl_->principal, file.share_upload_id, reason, why);
     } catch (...) {
     }
 }
@@ -996,7 +996,7 @@ nlohmann::json Coordinator::finishSession(const request& req, const std::string_
         }
     } catch (const std::exception& e) {
         if (upload->mode == UploadMode::Share) {
-            for (const auto& file : files) failShareUploadIfNeeded(file, e.what());
+            for (const auto& file : files) failShareUploadIfNeeded(file, e.what(), vh::diag::reasonOf(e));
         } else {
             cleanupSession(upload, "http_upload_finish_failed");
         }

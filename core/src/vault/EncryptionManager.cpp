@@ -74,11 +74,11 @@ unsigned int commitWithEnvelopes(const unsigned int vaultId, const unsigned int 
 }
 
 KeyVersionUnavailable::KeyVersionUnavailable(const unsigned int vaultId, const unsigned int version)
-    : std::runtime_error(fmt::format("Vault {} does not hold key version {}", vaultId, version)),
+    : std::runtime_error(fmt::format("Vault {} does not hold key version {}", vaultId, version)), Reasoned(diag::Code::KeyMissing),
       vaultId_(vaultId), version_(version) {}
 
 KeyUnavailable::KeyUnavailable(const unsigned int vaultId, std::string code, const std::string& what)
-    : std::runtime_error(what), vaultId_(vaultId), code_(std::move(code)) {}
+    : std::runtime_error(what), Reasoned(diag::Code::KeyMissing), vaultId_(vaultId), code_(std::move(code)) {}
 
 namespace {
 std::string keyImportHint(const unsigned int vaultId) {
@@ -116,7 +116,7 @@ EncryptionManager::EncryptionManager(const unsigned int vault_id, const std::opt
     } else {
         const auto vault = db::query::vault::Vault::getVault(vault_id);
         if (!vault || !vault->uid)
-            throw std::runtime_error(fmt::format("Vault {} has no uid: its content can't be sealed", vault_id));
+            throw diag::Error({.code = diag::Code::KeyMissing}, fmt::format("Vault {} has no uid: its content can't be sealed", vault_id));
         vaultUid_ = *vault->uid;
     }
     load_key();
@@ -162,7 +162,7 @@ bool EncryptionManager::rotation_in_progress() const { return rotation_in_progre
 
 EncryptionManager::CurrentKey EncryptionManager::currentKey() const {
     std::shared_lock lock(keyMutex_);
-    if (!key_) throw std::runtime_error("Vault key is not initialized");
+    if (!key_) throw diag::Error({.code = diag::Code::KeyMissing}, "Vault key is not initialized");
     return {key_, version_};
 }
 
@@ -440,10 +440,10 @@ SecretKeyPtr EncryptionManager::keySnapshot(const unsigned int keyVersion) const
     unsigned int current = 0;
     {
         std::shared_lock lock(keyMutex_);
-        if (!key_) throw std::runtime_error("Vault key is not initialized");
+        if (!key_) throw diag::Error({.code = diag::Code::KeyMissing}, "Vault key is not initialized");
 
         if (rotation_in_progress_.load()) {
-            if (!old_key_) throw std::runtime_error("Key rotation in progress but keys are not set");
+            if (!old_key_) throw diag::Error({.code = diag::Code::KeyMissing}, "Key rotation in progress but keys are not set");
             if (keyVersion == version_) return key_;
             if (keyVersion + 1 == version_) return old_key_;
         } else if (keyVersion == version_) {
@@ -460,7 +460,7 @@ SecretKeyPtr EncryptionManager::keySnapshot(const unsigned int keyVersion) const
 
     log::Registry::crypto()->warn("[VaultEncryptionManager] Key version mismatch: expected {}, got {} for vault {}",
                                   current, keyVersion, vault_id_);
-    throw std::runtime_error("Key version mismatch");
+    throw diag::Error({.code = diag::Code::KeyMissing}, "Key version mismatch");
 }
 
 SecretKeyPtr EncryptionManager::liveKeyFor(const unsigned int keyVersion) const {
@@ -525,7 +525,7 @@ SecretKeyPtr EncryptionManager::historicalKeySnapshot(const unsigned int keyVers
 
     const WipedKeyCopy raw(master::unwrap(rec->encrypted_key, rec->iv, rec->master_version));
     if (raw.bytes.size() != AES_KEY_SIZE)
-        throw std::runtime_error(fmt::format("Retired key version {} of vault {} is not 32 bytes", keyVersion, vault_id_));
+        throw diag::Error({.code = diag::Code::KeyMissing}, fmt::format("Retired key version {} of vault {} is not 32 bytes", keyVersion, vault_id_));
     attestation::backfill(*rec, raw.bytes);
     auto key = std::make_shared<const SecretKey>(raw.bytes);
     cacheHistoricalKey(keyVersion, key);

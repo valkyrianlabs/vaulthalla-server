@@ -51,6 +51,7 @@ struct Update {
 // secret. A Roles Anywhere key is checked with a real CreateSession and STS GetCallerIdentity first. Certificate files
 // are read by this server's own account, so only a super admin may name them.
 [[nodiscard]] APIKeyPtr create(const Actor& actor, const Create& req);
+[[nodiscard]] bool mayEdit(const Actor& actor, unsigned int keyId);
 // Edits the key in place (admin keys.api edit) and re-checks the resulting credentials against the provider like
 // create (skipped in test mode). Live engines of the vaults using the key are rebuilt with the new credentials.
 [[nodiscard]] APIKeyPtr update(const Actor& actor, const Ref& key, const Update& req);

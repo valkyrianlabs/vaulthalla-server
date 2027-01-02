@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/Reason.hpp"
 #include "vault/model/RemoteRef.hpp"
 #include "vault/model/S3Vault.hpp"
 
@@ -48,13 +49,9 @@ struct State {
 // reads, for the files that are fetched from it first. In memory only: vault_remote has the state, and an engine that is
 // built takes it from there.
 void follow(vault::model::RemoteRef remote, vault::model::RemoteState state);
-// Why its state keeps requests back, and since when; none while it is in use. Of follow() and close() only.
+// Why its state keeps requests back; none while it is in use. Of follow() and close() only.
 enum class Cause : uint8_t { Paused, Removing, Removed };
-struct HeldBack {
-    Cause cause{};
-    std::time_t since{};
-};
-[[nodiscard]] std::optional<HeldBack> heldBack(vault::model::RemoteRef remote) noexcept;
+[[nodiscard]] std::optional<Cause> heldBack(vault::model::RemoteRef remote) noexcept;
 // The bucket holds a newer state of the vault than this server remembers (storage/BucketAhead.hpp): it is only read until
 // release(). Beside what is set for it and what its state allows; in memory only.
 void hold(vault::model::RemoteRef remote);
@@ -75,7 +72,7 @@ State set(vault::model::RemoteRef remote, Mode mode, const std::optional<std::st
           const std::string& setBy);
 
 // The gate refused a request: the remote's access does not allow it. Not a provider error, never retried.
-class Restricted final : public std::runtime_error {
+class Restricted final : public std::runtime_error, public diag::Reasoned {
 public:
     // `held`: the remote's state is the reason ("paused"), or that its bucket is ahead of this server.
     Restricted(uint32_t vaultId, Mode mode, std::string_view operation, std::string_view held = {});

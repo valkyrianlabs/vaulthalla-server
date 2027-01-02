@@ -317,6 +317,10 @@ TEST_F(EmailSettingsDeviceDb, AListenerThatCantTakeItsNewPortIsTold) {
     EXPECT_TRUE(listener->listenerStatus().error);
     listener->stop();
     listener->setIdentityForTesting(identity);
+    // Stopped, it wants no port: the next change of device_server must not be told as one that doesn't work.
+    EXPECT_FALSE(listener->listenerStatus().error) << *listener->listenerStatus().error;
+    cfg.device_server.enabled = false;
+    (void)commitForTesting(admin, cfg);
     vh::config::Registry::set(before);
 
     EXPECT_TRUE(vh::audit::Trail::instance()->flushNow());
@@ -327,7 +331,7 @@ TEST_F(EmailSettingsDeviceDb, AListenerThatCantTakeItsNewPortIsTold) {
             out.push_back({row[0].as<std::string>(), row[1].as<std::string>(), row[2].as<std::string>()});
         return out;
     });
-    ASSERT_EQ(told.size(), 2u);
+    ASSERT_EQ(told.size(), 3u);
     EXPECT_EQ(told[0][0], "success");
     EXPECT_NE(told[0][1].find("changed device_server: enabled from off to on, port from "), std::string::npos) << told[0][1];
     EXPECT_EQ(told[1][0], "failure");
@@ -335,6 +339,8 @@ TEST_F(EmailSettingsDeviceDb, AListenerThatCantTakeItsNewPortIsTold) {
     const auto details = json::parse(told[1][2]);
     EXPECT_EQ(details.at("section"), "device_server");
     EXPECT_EQ(details.at("effect"), "failed");
+    EXPECT_EQ(told[2][0], "success");
+    EXPECT_NE(told[2][1].find("device_server.enabled from on to off"), std::string::npos) << told[2][1];
 }
 
 TEST_F(EmailSettingsDeviceDb, EveryOtherCallerIsHeldToWhatItWas) {

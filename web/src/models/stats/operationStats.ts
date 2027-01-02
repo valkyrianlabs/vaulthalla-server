@@ -50,6 +50,7 @@ export class RecentOperationError {
   path: string
   error: string | null
   occurred_at: number | string | null
+  failure: unknown
 
   constructor(input: unknown = {}) {
     const data = isRecord(input) ? input : {}
@@ -60,6 +61,7 @@ export class RecentOperationError {
     this.path = typeof data.path === 'string' ? data.path : ''
     this.error = asNullableString(data.error)
     this.occurred_at = asNullableDate(data.occurred_at)
+    this.failure = data.failure ?? null
   }
 
   static from(input: unknown): RecentOperationError {

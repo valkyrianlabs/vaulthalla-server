@@ -12,6 +12,8 @@ tags:
 
 Use this guide after Vaulthalla is installed but an operator workflow is failing. Problems with the install itself, the services, the database or HTTPS are platform-specific: see [Linux Troubleshooting](/linux/troubleshooting) and [macOS Troubleshooting](/macos/troubleshooting).
 
+Not sure where to start? `vh diag` lists what the server knows is wrong, with the most likely causes: [Finding Out What Is Wrong](/troubleshooting/finding-out-what-is-wrong).
+
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
@@ -311,6 +313,7 @@ Manual repair without recovery material can convert a recoverable fault into dat
 - [Linux Troubleshooting](/linux/troubleshooting) Package, services, database, TPM, nginx and FUSE.
 - [macOS Troubleshooting](/macos/troubleshooting) Installer, launchd, database, CLI and Caddy.
 - [Server Health](/admin/health) What the console's health findings mean.
+- [Failure Codes](/admin/failure-codes) Why a sync or an operation failed, and what to do.
 - [Mirroring](/mirroring) Linked servers and mirrored vaults.
 - [Backup And Recovery](/vaults/backup-and-recovery) Build and test a real recovery set.
 :::

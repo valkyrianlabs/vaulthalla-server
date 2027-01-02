@@ -15,7 +15,7 @@ public:
         if (!h_) throw std::runtime_error("curl_easy_init failed");
         curl_easy_setopt(h_, CURLOPT_NOPROGRESS, 1L);
         curl_easy_setopt(h_, CURLOPT_FOLLOWLOCATION, 1L);
-        // …put **every default** you repeat here once…
+        vh::storage::s3::curl::boundWait(h_);
     }
     ~CurlEasy() { curl_easy_cleanup(h_); }
     explicit operator CURL*() const       { return h_; }

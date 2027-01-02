@@ -1,0 +1,4 @@
+- New: known causes of failed syncs are fixed once per incident by the server itself (outage_cleared, sign_in_again, plan_again) or offered (use_region, restart_sync); migration 230
+- New: settings fixes.automatic and fixes.rules.*; vh diag rules, vh diag fix; ws diag.rules.list, diag.fix.apply; fixes and fixed_recently in health.findings.list, events of kind fix (capability diag.fixes)
+- New: health finding system.storage.sync_stands_still (warning) for a running sync that has moved nothing for an hour
+- Failures of code s3.wrong_region carry the region AWS named

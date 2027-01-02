@@ -235,6 +235,7 @@ json passJson(const Snapshot& pass, const std::vector<bool>& sees, const bool wh
             {"phase", running ? json(live::toString(pass.phase)) : json(nullptr)},
             {"status", status},
             {"reason", whole ? textOrNull(pass.reason) : json(nullptr)},
+            {"failure", whole ? diag::orNull(pass.failure) : json(nullptr)},
             {"started_at", pass.started_at},
             {"ended_at", timeOrNull(pass.ended_at)},
             {"total", tallyJson(total)},
@@ -353,7 +354,10 @@ const std::vector<bool>& Viewer::visible(const Plan& plan) {
 
 json Viewer::shownPass(const Snapshot& pass, const bool hidden) {
     auto out = passJson(pass, hidden ? std::vector<bool>(pass.planned->size(), false) : visible(pass.planned), whole_);
-    if (hidden) out["reason"] = nullptr;   // an error's text can name a file
+    if (hidden) {   // an error's text can name a file
+        out["reason"] = nullptr;
+        if (!out["failure"].is_null()) out["failure"]["detail"] = nullptr;
+    }
     return out;
 }
 

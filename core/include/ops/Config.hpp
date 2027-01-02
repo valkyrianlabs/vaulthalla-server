@@ -74,6 +74,16 @@ struct ToldChange {
 };
 [[nodiscard]] std::vector<ToldChange> changesInWords(const Config& was, const Config& now);
 
+// The settings of config.yaml that aren't at their defaults, by name. Super admins only, as the settings themselves.
+struct Setting {
+    std::string name{};
+    std::string value{}, usual{};   // in words, as changesInWords has them; `usual` is "" when it isn't told
+    bool told{};                    // false: a secret, an address or the like (config::untold), of which only whether it is set is said
+    bool atStart{};                 // read only when the server starts
+};
+[[nodiscard]] std::vector<Setting> differingSettings(const Actor& actor);
+[[nodiscard]] std::vector<Setting> settingsNotDefault(const Config& now);   // without the check
+
 // For checks that come before one of the writes above: refuses everybody but super admins, and records it. `settings` says what was to
 // be changed.
 void requireMayChange(const Actor& actor, const std::string& settings, const std::string& text = "only super admins may change settings");

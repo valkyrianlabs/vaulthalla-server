@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -25,6 +26,12 @@ std::string hmacSha256Raw(const std::string& key, const std::string& data);
 std::string hmacSha256HexFromRaw(const std::string& rawKey, const std::string& data);
 std::string escapeKeyPreserveSlashes(CURL* curl, const std::filesystem::path& p);
 std::string composeMultiPartUploadXMLBody(const std::vector<std::string>& etags);
+// Bounds how long a request may go without a byte in either direction. Every request of the data path gets it, or a provider that takes the
+// connection and never answers would hold a sync for good. It then fails as net.timeout.
+inline constexpr std::chrono::seconds kSilence{60};
+inline constexpr std::chrono::minutes kSilenceAtWork{10};   // the provider copies or joins a large object before it answers
+void boundWait(CURL* h, std::chrono::seconds silence = kSilence);
+void setWaitForTesting(std::optional<std::chrono::milliseconds> whole);   // for the whole request, instead
 size_t writeToString(const char* ptr, size_t size, size_t nmemb, void* userdata);
 [[nodiscard]] bool extractETag(const std::string& respHdr, std::string& etagOut);
 // Whether an upload request that ended this way may pass when it is sent again: the connection could not be made or was

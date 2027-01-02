@@ -133,7 +133,7 @@ bool Local::passEnded() const {
 }
 
 void Local::runStages(const std::span<const Stage> stages) const {
-    for (const auto& [name, fn] : stages) {
+    for (const auto& [name, fn, step] : stages) {
         // A stage that failed without throwing (handleError) ends the pass too: nothing after it runs on top of it.
         if (passEnded()) break;
         try {
@@ -142,21 +142,19 @@ void Local::runStages(const std::span<const Stage> stages) const {
             if (markBudgetExceededIfAny()) break;
             if (event) event->heartbeat();
         } catch (const SyncCancelled& e) {
-            event->cancel(e.what(), std::time(nullptr));
+            event->cancel(e.what());
             break;
         } catch (const vh::storage::s3::RequestBudgetExceeded& e) {
-            event->status = Event::Status::STALLED;
-            event->stall_reason = e.what();
+            event->stall(e.what(), e.reason(), step);
             break;
         } catch (const SyncStalled& e) {
-            event->status = Event::Status::STALLED;
-            event->stall_reason = e.what();
+            event->stall(e.what(), e.reason(), step);
             break;
         } catch (const std::exception& e) {
-            handleError(fmt::format("[FSTask:{}] {}", std::string(name), e.what()));
+            handleError(fmt::format("[FSTask:{}] {}", std::string(name), e.what()), vh::diag::reasonOf(e), step);
             break;
         } catch (...) {
-            handleError(fmt::format("[FSTask:{}] unknown error", std::string(name)));
+            handleError(fmt::format("[FSTask:{}] unknown error", std::string(name)), {}, step);
             break;
         }
     }
@@ -180,7 +178,7 @@ void Local::startTask() {
 }
 
 void Local::processSharedOps() {
-    struct NamedOp { const char* name; std::function<void()> fn; };
+    struct NamedOp { const char* name; std::function<void()> fn; vh::diag::Stage step; };
 
     // A vault held here as another server's copy (a mirror, or an orphaned copy; rbac::mirrored) changes only by what
     // its core's log says (design/peers/mirror.md "Background work on the mirror"): none of this pass's jobs that
@@ -193,12 +191,18 @@ void Local::processSharedOps() {
     }
 
     const std::vector<NamedOp> ops = {
-        {"Checking the stored files", [this]{ repairAtRestOnce(); }},
-        {"Emptying the trash", [this]{ removeTrashedFiles(); }},
-        {"The key rotation", [this]{ handleVaultKeyRotation(); }},
+        {"Checking the stored files", [this]{ repairAtRestOnce(); }, vh::diag::Stage::LocalRead},
+        {"Emptying the trash", [this]{ removeTrashedFiles(); }, vh::diag::Stage::Trash},
+        {"The key rotation", [this]{ handleVaultKeyRotation(); }, vh::diag::Stage::KeyRotation},
       };
 
-    for (const auto& [name, op] : ops) {
+    struct Quiet {
+        std::atomic<bool>& on;
+        explicit Quiet(std::atomic<bool>& flag) : on(flag) { on = true; }
+        ~Quiet() { on = false; }
+    } quiet(quietWork_);
+
+    for (const auto& [name, op, step] : ops) {
         if (passEnded()) break;
 
         try {
@@ -207,18 +211,16 @@ void Local::processSharedOps() {
             if (markBudgetExceededIfAny()) break;
             event->heartbeat();
         } catch (const SyncCancelled& e) {
-            event->cancel(e.what(), std::time(nullptr));
+            event->cancel(e.what());
             break;
         } catch (const vh::storage::s3::RequestBudgetExceeded& e) {
-            event->status = Event::Status::STALLED;
-            event->stall_reason = e.what();
+            event->stall(e.what(), e.reason(), step);
             break;
         } catch (const SyncStalled& e) {
-            event->status = Event::Status::STALLED;
-            event->stall_reason = e.what();
+            event->stall(e.what(), e.reason(), step);
             break;
         } catch (const std::exception& e) {
-            handleError(fmt::format("{} failed: {}", name, e.what()));
+            handleError(fmt::format("{} failed: {}", name, e.what()), vh::diag::reasonOf(e), step);
             break;
         }
     }
@@ -232,17 +234,17 @@ bool Local::markBudgetExceededIfAny() const {
     event->applyS3RequestMetrics(metrics);
     if (!metrics.budget_exceeded) return false;
 
-    event->status = Event::Status::STALLED;
-    event->stall_reason = metrics.budget_exceeded_reason;
+    event->stall(metrics.budget_exceeded_reason, {.code = vh::diag::Code::BudgetRequests}, vh::diag::Stage::Unknown);
     event->error_code.clear();
     event->error_message.clear();
     return true;
 }
 
-void Local::handleError(const std::string& message) const {
+void Local::handleError(const std::string& message, const vh::diag::Reason& why, const vh::diag::Stage at) const {
     log::Registry::sync()->error("[FSTask] {}", message);
     event->error_message = Event::readableError(message);   // printed as it is (vh vault sync runs)
     event->status = Event::Status::ERROR;
+    event->failure = vh::diag::failure(why, at, event->error_message);
 }
 
 // The engine's copy of the policy follows what reportSyncStarted/reportSyncSuccess store (it was loaded with the
@@ -257,15 +259,17 @@ void Local::noteSyncTimes(const bool success) const {
 
 void Local::recordEscapedException(const std::exception_ptr error) const {
     std::string what = "unknown exception";
+    vh::diag::Reason why;
     try {
         if (error) std::rethrow_exception(error);
     } catch (const std::exception& e) {
         what = e.what();
+        why = vh::diag::reasonOf(e);
     } catch (...) {
     }
     const auto id = engine && engine->vault ? engine->vault->id : 0u;
     log::Registry::sync()->error("[FSTask] Sync pass for vault '{}' stopped by an exception: {}", id, what);
-    if (event) handleError(fmt::format("[FSTask] {}", what));
+    if (event) handleError(fmt::format("[FSTask] {}", what), why, vh::diag::Stage::Preparing);
 }
 
 std::chrono::seconds Local::retryDelay(const uint8_t status, const std::chrono::seconds interval,
@@ -293,7 +297,7 @@ void Local::settleStop() const {
     if (!stop) return;
     event->computeDashboardStats();
     if (event->status == Event::Status::RUNNING && event->num_failed_ops == 0) return;   // it was through by then
-    event->cancel(toString(stop->reason), stop->since);
+    event->cancel(toString(stop->reason));
 }
 
 void Local::finishRun() noexcept {
@@ -377,7 +381,9 @@ void Local::newEvent() {
 void Local::processFutures() {
     std::size_t failed = 0;
     std::vector<std::string> failures;
+    std::vector<vh::diag::FailedOperations> thrown;   // of a task that couldn't record its own
     std::string waitsFor;
+    vh::diag::Reason waitsWhy;
     futureOutcomes.assign(futures.size(), false);
     for (std::size_t i = 0; i < futures.size(); ++i) {
         auto& f = futures[i];
@@ -393,9 +399,11 @@ void Local::processFutures() {
             }
         } catch (const SyncStalled& e) {
             waitsFor = e.what();
+            waitsWhy = e.reason();
         } catch (const std::exception& e) {
             ++failed;
             failures.emplace_back(e.what());
+            vh::diag::addTo(thrown, {}, vh::diag::failureOf(e, vh::diag::Stage::Unknown));
         } catch (...) {
             ++failed;
             failures.emplace_back();
@@ -405,15 +413,16 @@ void Local::processFutures() {
     futures.clear();
     // What waits (for room in the trash) isn't done and no failure: the next pass plans it again.
     if (!waitsFor.empty() && event && event->status != Event::Status::ERROR) {
-        event->status = Event::Status::STALLED;
-        event->stall_reason = waitsFor;
+        event->stall(waitsFor, waitsWhy, vh::diag::Stage::Unknown);
     }
     if (failed == 0) return;
 
-    // Somebody stopped the pass: what it left isn't done, which is no failure (settleStop).
-    if (stopped()) {
+    // Somebody stopped the pass: what it left isn't done, which is no failure. What failed of something else has said so itself, and
+    // counts (Event::cancel).
+    if (const auto stop = stopped()) {
         leftUndone_ = true;
-        log::Registry::sync()->info("[FSTask] Vault '{}': {} operation(s) left, as the pass was stopped", vaultId(), failed);
+        if (const auto cut = event ? event->cutOffSoFar() : std::string{}; !cut.empty())
+            log::Registry::sync()->info("[FSTask] Vault '{}': {} stopped: {}", vaultId(), cut, toString(stop->reason));
         return;
     }
 
@@ -440,6 +449,14 @@ void Local::processFutures() {
         for (const auto& what : failures)
             if (!answer) answer = Event::providerAnswer(what);
         handleError(health::counted(failed, "operation") + " failed" + (answer ? ": " + *answer : ""));
+        // The run failed of what most of its operations failed of.
+        auto kinds = event->failuresSoFar();
+        if (kinds.empty()) kinds = std::move(thrown);
+        vh::diag::settle(kinds);
+        if (!kinds.empty()) {
+            event->failure = kinds.front().failure;
+            event->failure->detail = event->error_message;
+        }
     }
 }
 
@@ -490,6 +507,7 @@ struct StoppableTask final : Task {
         if (stop->observe(remote)) return;
         const vh::storage::s3::curl::http::ScopedCancellation cancellation(stop->requested());
         (*task)();
+        (void)stop->observe(remote);   // what refused it may be over when the pass looks
     }
 };
 
@@ -561,7 +579,7 @@ vh::sync::rotation::BatchResult rotateFilesOnSyncPool(const std::shared_ptr<cons
             (void)pending[i].get();
             total.merge(tasks[i]->result);
         } catch (const std::exception& e) {
-            total.failures.push_back({{}, std::string("rotation task did not report: ") + e.what()});
+            total.failures.push_back({{}, std::string("rotation task did not report: ") + e.what(), vh::diag::reasonOf(e)});
         }
     }
     return total;
@@ -657,11 +675,11 @@ void Local::handleVaultKeyRotation() {
         }
 
         log::Registry::audit()->warn("[FSTask] {}", message);
-        handleError(message);
+        handleError(message, batch.failures.empty() ? result.reconcileWhy : batch.failures.front().why, vh::diag::Stage::KeyRotation);
     } catch (const std::exception& e) {
-        handleError(fmt::format("The key rotation failed: {}", e.what()));
+        handleError(fmt::format("The key rotation failed: {}", e.what()), vh::diag::reasonOf(e), vh::diag::Stage::KeyRotation);
     } catch (...) {
-        handleError("The key rotation failed: unknown error");
+        handleError("The key rotation failed: unknown error", {}, vh::diag::Stage::KeyRotation);
     }
 }
 
@@ -689,6 +707,8 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
     const auto name = [](const auto& file) { return file ? log::file(file->id, file->path) : std::string{"<null>"}; };
     std::vector<std::shared_ptr<ScopedOp>> purged;
     std::size_t failed = 0;
+    bool cutOff = false;         // the pass was stopped: the rest waits for a later one
+    vh::diag::Reason firstWhy;   // of the first that failed
     for (const auto& file : todo) {
         std::shared_ptr<ScopedOp> scoped;
         std::string error;
@@ -724,8 +744,19 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
         } catch (const vh::storage::s3::RequestBudgetExceeded& e) {
             if (scoped) scoped->not_done = true;
             error = e.what();
+            if (!failed) firstWhy = e.reason();
         } catch (const std::exception& e) {
+            if (own && vh::sync::isCutOff(e, remote.ref())) {
+                if (scoped) {
+                    scoped->cutOff();
+                    scoped->stop();
+                }
+                cutOff = true;
+                break;
+            }
             error = e.what();
+            if (scoped) scoped->failed(e, vh::diag::Stage::Delete);
+            if (!failed) firstWhy = vh::diag::reasonOf(e);
         } catch (...) {
             error = "unknown error";
         }
@@ -741,6 +772,7 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
     }
 
     bool published = false;
+    std::optional<vh::diag::Failure> unsent;   // what kept the deletions from being published
     if (unpublished) {
         std::string error;
         try {
@@ -748,11 +780,14 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
             Purge::notePublished(remote.ref());
             published = true;
         } catch (const std::exception& e) {
+            cutOff = own && vh::sync::isCutOff(e, remote.ref());
             error = e.what();
+            unsent = vh::diag::failureOf(e, vh::diag::Stage::Manifest);
+            if (!failed) firstWhy = vh::diag::reasonOf(e);
         } catch (...) {
             error = "unknown error";
         }
-        if (!published) {
+        if (!published && !cutOff) {
             ++failed;
             if (own) log::Registry::sync()->error("[FSTask] Failed to publish remote index manifest after trash purge: {}",
                                                   error);
@@ -762,9 +797,11 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
     }
     for (const auto& scoped : purged) {
         scoped->success = published;
+        if (cutOff && !published) scoped->cutOff();   // a later pass publishes it
+        else scoped->failure = unsent;
         scoped->stop();
     }
-    if (failed > 0 && own) handleError(health::counted(failed, "file") + " in the trash could not be removed from the bucket");
+    if (failed > 0 && own) handleError(health::counted(failed, "file") + " in the trash could not be removed from the bucket", firstWhy, vh::diag::Stage::Trash);
 }
 
 void Local::removeTrashedFiles() {

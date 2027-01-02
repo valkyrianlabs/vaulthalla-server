@@ -109,6 +109,8 @@ const std::vector<std::string> kReference{
     "operator_emails.weekly_digest.enabled", "operator_emails.weekly_digest.weekday",
     "operator_emails.weekly_digest.hour_local", "operator_emails.weekly_digest.timezone",
     "operator_emails.security_alerts.enabled", "operator_emails.security_alerts.admin_role_changes",
+    // One switch per fix, beside the one for all
+    "fixes.rules.outage_cleared", "fixes.rules.sign_in_again", "fixes.rules.plan_again", "fixes.rules.use_region", "fixes.rules.restart_sync",
     // Vault defaults
     "vaults.s3.default_remote_sync_strategy", "vaults.s3.default_remote_conflict_policy",
     "auditing.files_trashed.retention_days",

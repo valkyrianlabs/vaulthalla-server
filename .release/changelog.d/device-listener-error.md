@@ -1,0 +1,1 @@
+- Fix: a stopped device listener keeps no error, so a later device_server change is not told as one that doesn't work yet

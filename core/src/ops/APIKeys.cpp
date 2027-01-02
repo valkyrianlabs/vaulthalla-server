@@ -1,4 +1,5 @@
 #include "ops/APIKeys.hpp"
+#include "audit/Trail.hpp"
 #include "db/query/vault/ReadGrants.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "aws/Sessions.hpp"
@@ -18,6 +19,7 @@
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/provider/admin/Admin.hpp"
 #include "storage/upstream/Names.hpp"
+#include "sync/Controller.hpp"
 #include "vault/APIKeyManager.hpp"
 
 #include <paths.h>
@@ -185,6 +187,8 @@ APIKeyPtr create(const Actor& actor, const Create& req) {
     return requireKey(key->id);
 }
 
+bool mayEdit(const Actor& actor, const unsigned int keyId) { return actor && canOnKey(actor, KeyPerm::Edit, keyId); }
+
 APIKeyPtr update(const Actor& actor, const Ref& ref, const Update& req) {
     requireActor(actor);
     auto key = requireKey(ref);
@@ -197,6 +201,7 @@ APIKeyPtr update(const Actor& actor, const Ref& ref, const Update& req) {
     const auto previousProvider = key->provider;
     const auto previousEndpoint = key->endpoint;
     const auto previousAccessKey = key->access_key;
+    const auto previousRegion = key->region;
     const auto previousAuth = key->auth;
     const auto previousConfig = key->roles_anywhere;
 
@@ -263,6 +268,25 @@ APIKeyPtr update(const Actor& actor, const Ref& ref, const Update& req) {
         throw Conflict("another API key of this owner already has this name and access key");
     }
 
+    // What the buckets are signed in with decides whether syncs work, so a change of it is one of the server's events.
+    if (newSecret || newAccessKey || key->auth != previousAuth || key->roles_anywhere != previousConfig || key->endpoint != previousEndpoint ||
+        key->region != previousRegion || key->provider != previousProvider) {
+        std::string what;
+        const auto changed = [&](const bool is, const char* name) {
+            if (is) what += (what.empty() ? "" : ",") + std::string(name);
+        };
+        changed(newAccessKey && key->access_key != previousAccessKey, "access_key");
+        changed(newSecret, "secret_access_key");
+        changed(key->auth != previousAuth || key->roles_anywhere != previousConfig, "sign_in");
+        changed(key->endpoint != previousEndpoint, "endpoint");
+        changed(key->region != previousRegion, "region");
+        changed(key->provider != previousProvider, "provider");
+        if (!what.empty())
+            vh::audit::record({.action = "api_key.update", .actor_id = actor->id, .actor = actor->name(),
+                               .details = {{"api_key_id", key->id}, {"changed", what}}},
+                              "[ops::api_keys] " + actor->name() + " changed the API key '" + key->name + "': " + what);
+    }
+
     // The account a key belongs to (#237: bucket identity, protection locks) follows its provider, endpoint and access
     // key; a change means it must be resolved again.
     if (repointed) {
@@ -295,6 +319,8 @@ APIKeyPtr update(const Actor& actor, const Ref& ref, const Update& req) {
                                                key->id, vaultName, vaultId, e.what());
             }
         }
+        // The next sync is the one that shows whether the new key works: never one of a task that still has the old engine.
+        if (const auto& sync = runtime::Deps::get().syncController) sync->refreshEngines();
     }
     return requireKey(key->id);
 }

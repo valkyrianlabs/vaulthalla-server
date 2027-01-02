@@ -5,6 +5,7 @@
 
 #include "health/Catalog.hpp"
 #include "health/Findings.hpp"
+#include "ops/Fixes.hpp"
 #include "ops/Health.hpp"
 
 namespace vh::test::contract_models {
@@ -54,7 +55,8 @@ void checkHealthModels(Checker& c) {
                                                      health::unmeasured("fuse.checked", "Checked")},
                                         .subjects = {{.kind = "errno", .id = "EIO", .name = "Input/output error", .reason = "disk",
                                                       .detail = "12 in the last hour", .at = 1795700000},
-                                                     {.kind = "operation", .id = "operation", .name = "copy", .recordId = "812"},
+                                                     {.kind = "operation", .id = "operation", .name = "copy", .recordId = "812",
+                                                      .failure = diag::failure({.code = diag::Code::DiskFull}, diag::Stage::Transfer, "")},
                                                      health::vaultSubject(9)}}};
     for (const auto& e : raised.why.evidence) c.check(json(e), "HealthEvidence", e.rule);
     for (const auto& s : raised.why.subjects) c.check(json(s), "HealthSubject", s.kind);
@@ -66,7 +68,33 @@ void checkHealthModels(Checker& c) {
     unknown.metricKey = std::nullopt;
     c.check(json(active), "HealthFinding", "an active finding");
     c.check(json(marked), "HealthFinding", "an acknowledged finding");
+    diag::guess::Answer likely{.causes = {{.id = "api_key_changed", .words = "The API key was changed.", .confidence = diag::guess::Confidence::Likely,
+                                           .evidence = {{.id = "first_failure", .label = "First failure", .at = 1795600000},
+                                                        {.id = "failure", .label = "Failed with", .value = "s3.access_denied"}},
+                                           .look = open}},
+                               .missing = {"config_changed"}};
+    c.check(json(health::Finding{.raised = raised, .likely = likely}), "HealthFinding", "a finding with a likely cause");
+    c.check(json(health::Finding{.raised = raised, .likely = diag::guess::Answer{.note = std::string(diag::guess::kTooLittle)}}), "HealthFinding",
+            "a finding with too little to go on");
+    c.check(json(likely), "HealthLikely", "likely causes");
+    c.check(json(likely.causes[0]), "HealthLikelyCause", "one");
+    c.check(json(likely.causes[0].evidence[0]), "HealthLikelyFact", "a time");
     c.check(json(health::Finding{.raised = unknown}), "HealthFinding", "a finding of a class the catalog lacks");
+
+    diag::rules::Fix fix{.rule = diag::rules::find("use_region"), .id = 4, .remote = {.vault_id = 3, .id = 2}, .vault_name = "photos",
+                         .remote_name = "b2", .finding = "system.storage.sync_failing", .run_id = 812, .value = "eu-west-1", .can_apply = true};
+    c.check(json(fix), "HealthFix", "an offer");
+    fix.state = diag::rules::Fix::State::NotHelped;
+    fix.by = "anna";
+    fix.at = 1795700000;
+    fix.note = "the key was refused";
+    fix.after = diag::failure({.code = diag::Code::S3AccessDenied}, diag::Stage::Upload, "");
+    c.check(json(fix), "HealthFix", "one that did not help");
+    c.check(json(diag::failure({.code = diag::Code::S3WrongRegion, .upstream = diag::upstream(400, "PermanentRedirect", "R1", "eu-west-1")},
+                               diag::Stage::Upload, "PUT failed (HTTP 400)")), "Failure", "one whose provider named a region");
+    c.check(ops::fixes::ruleJson(*diag::rules::find("outage_cleared"), {}, 3, 2, 1795700000), "FixRule", "a rule that was applied");
+    c.check(ops::fixes::ruleJson(*diag::rules::find("use_region"), {}, 0, 0, 0), "FixRule", "one that never was");
+    c.check(json(health::Finding{.raised = raised, .fixes = {fix}}), "HealthFinding", "a finding with what was tried");
 
     c.check(json(health::Remedy{.id = "log", .label = "Read the log", .kind = "shell", .shell = "vh status"}), "HealthRemedy",
             "a line for a terminal");

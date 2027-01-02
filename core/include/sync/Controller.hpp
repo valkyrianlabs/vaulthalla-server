@@ -47,6 +47,12 @@ public:
     // The pass of one of its remotes only.
     RunNowResult runNow(vault::model::RemoteRef remote, uint8_t trigger = 1);
 
+    // Ends the pass of a remote that stands still, as the server's own stop ends one, and starts the next with a new task. It
+    // begins when the old one has given its lease back. NoTask: none is running. Its settings and its schedule stay.
+    RunNowResult restartPass(vault::model::RemoteRef remote, uint8_t trigger = 1);
+    // A pass of the remote runs in this process, at work that tells when it moves something (Local::quietWork doesn't).
+    [[nodiscard]] bool tellsProgress(vault::model::RemoteRef remote) const;
+
     // Coalesce writes per vault. An open upload sends progress for a bounded checkpoint, then Change at completion. The run is
     // recorded as the schedule's own (Trigger::SCHEDULE).
     enum class Write { Change, OpenBatch };

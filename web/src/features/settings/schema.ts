@@ -717,6 +717,25 @@ export const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    key: 'fixes',
+    label: 'Fixes',
+    description: 'What this server does about causes of failed syncs it knows. Each is tried once, and shown with the finding.',
+    fields: [{ key: 'automatic', label: 'Fix by itself', type: bool, hint: 'Off: nothing is done by itself, and the same fixes are offered instead.' }],
+    groups: [
+      {
+        key: 'rules',
+        label: 'Done by itself, or offered',
+        fields: [
+          { key: 'outage_cleared', label: 'Sync again once an outage is over', type: bool, hint: 'Asks the provider whether it answers again, instead of waiting for the next sync.' },
+          { key: 'sign_in_again', label: 'Sign in to AWS again', type: bool, hint: 'With this server’s certificate, when AWS refused the sign-in it has.' },
+          { key: 'plan_again', label: 'Sync again after another server wrote', type: bool, hint: 'Reads the bucket’s state again first.' },
+          { key: 'use_region', label: 'Offer the right region', type: bool, hint: 'When AWS names the region a bucket is in. Never changed by itself.' },
+          { key: 'restart_sync', label: 'Offer to restart a sync that stands still', type: bool, hint: 'After an hour without progress. Never done by itself.' },
+        ],
+      },
+    ],
+  },
+  {
     key: 'services',
     label: 'Background services',
     description: 'Database cleanup and connection housekeeping.',

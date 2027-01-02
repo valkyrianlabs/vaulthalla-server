@@ -1,4 +1,5 @@
 #include "fs/ops/file.hpp"
+#include "diag/Reason.hpp"
 #include "storage/Engine.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
@@ -29,14 +30,14 @@ namespace vh::fs::ops {
 
 std::vector<uint8_t> readFileToVector(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in) throw std::runtime_error("Failed to open file: " + path.string());
+    if (!in) throw diag::Error({.code = diag::Code::DiskFailed}, "Failed to open file: " + path.string());
 
     const std::streamsize size = in.tellg();
     in.seekg(0, std::ios::beg);
 
     std::vector<uint8_t> buffer(size);
     if (!in.read(reinterpret_cast<char*>(buffer.data()), size))
-        throw std::runtime_error("Failed to read file: " + path.string());
+        throw diag::Error({.code = diag::Code::DiskIo}, "Failed to read file: " + path.string());
     in.close();
 
     return buffer;
@@ -44,14 +45,14 @@ std::vector<uint8_t> readFileToVector(const std::filesystem::path& path) {
 
 std::string readFileToString(const std::filesystem::path& path) {
     std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in) throw std::runtime_error("Failed to open file: " + path.string());
+    if (!in) throw diag::Error({.code = diag::Code::DiskFailed}, "Failed to open file: " + path.string());
 
     const std::streamsize size = in.tellg();
     in.seekg(0, std::ios::beg);
 
     std::string buffer(size, '\0');
     if (!in.read(buffer.data(), size))
-        throw std::runtime_error("Failed to read file: " + path.string());
+        throw diag::Error({.code = diag::Code::DiskIo}, "Failed to read file: " + path.string());
     in.close();
 
     return buffer;

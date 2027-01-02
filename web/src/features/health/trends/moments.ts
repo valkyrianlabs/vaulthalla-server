@@ -8,7 +8,7 @@ const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
 
-export type MomentKind = 'opened' | 'changed' | 'cleared' | 'started' | 'sync_failed' | 'configured'
+export type MomentKind = 'opened' | 'changed' | 'cleared' | 'started' | 'sync_failed' | 'configured' | 'fix'
 
 export interface Moment {
   kind: MomentKind
@@ -51,6 +51,7 @@ const KIND: Record<string, MomentKind> = {
   version_changed: 'started',
   sync_failed: 'sync_failed',
   config_changed: 'configured',
+  fix: 'fix',
 }
 
 // The audit trail's own sentence, which mostly begins with who it was.
@@ -119,6 +120,11 @@ export const historyOf = (trend: Pick<Trend, 'source'> | null, [from, to]: [numb
       if (e.at >= from && e.at <= to) moments.push({ kind: 'configured', at: e.at, title: changeText(e.message, e.actor), severity: null, finding: null })
       continue
     }
+    if (e.kind === 'fix') {
+      // What the server did about a cause it knows, or somebody had done: the server's own sentence says which, and what became of it.
+      if (e.at >= from && e.at <= to && e.message) moments.push({ kind: 'fix', at: e.at, title: e.message, severity: null, finding: null })
+      continue
+    }
     if (e.kind === 'sync_failed') {
       // Near in time, whatever the metric is. Without its run there is nothing to open.
       if (e.run === null || e.vault === null || e.at < from || e.at > to) continue
@@ -155,6 +161,6 @@ export const historyOf = (trend: Pick<Trend, 'source'> | null, [from, to]: [numb
 export const BEFORE_SECONDS = 3600
 export const beforeOpening = (finding: { class: string; subject: string }, openedAt: number, events: unknown): Pick<History, 'moments' | 'hidesChanges'> => {
   const answer = obj(events)
-  const others = (Array.isArray(answer.events) ? answer.events.map(obj) : []).filter(e => e.class !== finding.class || (str(e.subject) ?? '') !== finding.subject)
+  const others = (Array.isArray(answer.events) ? answer.events.map(obj) : []).filter(e => e.kind === 'fix' || e.class !== finding.class || (str(e.subject) ?? '') !== finding.subject)
   return historyOf(null, [openedAt - BEFORE_SECONDS, openedAt], { ...answer, events: others }, [], new Map())
 }

@@ -19,6 +19,8 @@ public:
     static void init();
     static const Config& get();
     static ServicePolicy servicePolicy();
+    // fixes.* as it is now. For any thread.
+    static FixesConfig fixes();
     // In memory only. A setting somebody changed goes through save().
     static void set(const Config& config);
     // trash.* as it is now. An edit of config.yaml by hand counts within seconds (`look`: at once), without a restart; one

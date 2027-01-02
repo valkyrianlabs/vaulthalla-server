@@ -95,7 +95,9 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                 config_hash,
                 bucket_put_back,
                 bucket_followed,
-                bucket_held
+                bucket_held,
+                failure,
+                failed_operations
             )
             VALUES
             (
@@ -153,7 +155,9 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                 $52,
                 COALESCE($53::bigint, 0),
                 COALESCE($54::bigint, 0),
-                COALESCE($55::bigint, 0)
+                COALESCE($55::bigint, 0),
+                $56::jsonb,
+                $57::jsonb
             )
             ON CONFLICT (vault_id, run_uuid)
             DO UPDATE SET
@@ -209,6 +213,8 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                 bucket_put_back      = EXCLUDED.bucket_put_back,
                 bucket_followed       = EXCLUDED.bucket_followed,
                 bucket_held          = EXCLUDED.bucket_held,
+                failure              = EXCLUDED.failure,
+                failed_operations    = EXCLUDED.failed_operations,
                 config_hash          = EXCLUDED.config_hash
             RETURNING id, run_uuid;
         )SQL"
@@ -219,27 +225,31 @@ void vh::db::Connection::initPreparedSyncEvents() const {
     // ---------------------------------------
     conn_->prepare("sync_event.vaults_failing",
         R"SQL(
-            SELECT v.id, r.error, r.last_at, v.name, streak.runs, streak.since
+            SELECT v.id, r.error, r.last_at, v.name, streak.runs, streak.since, r.failure
             FROM vault v
             JOIN sync s ON s.vault_id = v.id AND s.enabled
             CROSS JOIN LATERAL (
                 SELECT count(*) AS runs, count(*) FILTER (WHERE last.status = 'error') AS failed,
                        (array_agg(last.error ORDER BY last.begun DESC, last.id DESC))[1] AS error,
+                       (array_agg(last.failure ORDER BY last.begun DESC, last.id DESC))[1]::text AS failure,
                        EXTRACT(EPOCH FROM max(last.ended))::bigint AS last_at
                 FROM (
                     SELECT e.status, e.id, e.timestamp_begin AS begun, e.timestamp_end AS ended,
-                           COALESCE(NULLIF(e.error_message, ''), NULLIF(e.error_code, '')) AS error
+                           COALESCE(NULLIF(e.error_message, ''), NULLIF(e.error_code, '')) AS error, e.failure
                     FROM sync_event e
                     WHERE e.vault_id = v.id AND e.status IN ('success', 'error')
                     ORDER BY e.timestamp_begin DESC, e.id DESC
                     LIMIT $1
                 ) last
             ) r
+            LEFT JOIN LATERAL (
+                SELECT o.timestamp_begin AS begun, o.id FROM sync_event o WHERE o.vault_id = v.id AND o.status = 'success'
+                ORDER BY o.timestamp_begin DESC, o.id DESC LIMIT 1
+            ) ok ON TRUE
             CROSS JOIN LATERAL (
                 SELECT count(*) AS runs, EXTRACT(EPOCH FROM min(e.timestamp_begin))::bigint AS since FROM sync_event e
-                WHERE e.vault_id = v.id AND e.status = 'error'
-                  AND NOT EXISTS (SELECT 1 FROM sync_event ok WHERE ok.vault_id = v.id AND ok.status = 'success'
-                                    AND (ok.timestamp_begin, ok.id) > (e.timestamp_begin, e.id))
+                WHERE e.vault_id = v.id AND e.status = 'error' AND e.timestamp_begin >= COALESCE(ok.begun, '-infinity')
+                  AND (e.timestamp_begin, e.id) > (COALESCE(ok.begun, '-infinity'), COALESCE(ok.id, 0))
             ) streak
             WHERE v.is_active AND v.deleted_at IS NULL AND ($2::integer IS NULL OR v.id = $2) AND r.runs = $1 AND r.failed = r.runs
             ORDER BY v.id
@@ -261,7 +271,7 @@ void vh::db::Connection::initPreparedSyncEvents() const {
     conn_->prepare("sync_event.buckets_stalling",
         R"SQL(
             SELECT v.id, v.name, CASE WHEN b.several THEN b.name ELSE '' END, COALESCE(r.reason, ''), r.last_at,
-                   streak.runs, streak.since
+                   streak.runs, streak.since, r.failure
             FROM vault v
             JOIN sync s ON s.vault_id = v.id AND s.enabled
             CROSS JOIN LATERAL (
@@ -272,21 +282,26 @@ void vh::db::Connection::initPreparedSyncEvents() const {
             CROSS JOIN LATERAL (
                 SELECT count(*) AS runs, count(*) FILTER (WHERE last.status = 'stalled') AS stalled,
                        (array_agg(last.stall_reason ORDER BY last.begun DESC, last.id DESC))[1] AS reason,
+                       (array_agg(last.failure ORDER BY last.begun DESC, last.id DESC))[1]::text AS failure,
                        EXTRACT(EPOCH FROM max(last.ended))::bigint AS last_at
                 FROM (
-                    SELECT e.status, e.id, e.timestamp_begin AS begun, e.timestamp_end AS ended, e.stall_reason
+                    SELECT e.status, e.id, e.timestamp_begin AS begun, e.timestamp_end AS ended, e.stall_reason, e.failure
                     FROM sync_event e
                     WHERE e.vault_id = v.id AND e.remote_id IS NOT DISTINCT FROM b.id AND e.status IN ('success', 'error', 'stalled')
                     ORDER BY e.timestamp_begin DESC, e.id DESC
                     LIMIT $1
                 ) last
             ) r
+            LEFT JOIN LATERAL (
+                SELECT o.timestamp_begin AS begun, o.id FROM sync_event o
+                WHERE o.vault_id = v.id AND o.remote_id IS NOT DISTINCT FROM b.id AND o.status IN ('success', 'error')
+                ORDER BY o.timestamp_begin DESC, o.id DESC LIMIT 1
+            ) ok ON TRUE
             CROSS JOIN LATERAL (
                 SELECT count(*) AS runs, EXTRACT(EPOCH FROM min(e.timestamp_begin))::bigint AS since FROM sync_event e
                 WHERE e.vault_id = v.id AND e.remote_id IS NOT DISTINCT FROM b.id AND e.status = 'stalled'
-                  AND NOT EXISTS (SELECT 1 FROM sync_event o WHERE o.vault_id = v.id AND o.remote_id IS NOT DISTINCT FROM b.id
-                                    AND o.status IN ('success', 'error')
-                                    AND (o.timestamp_begin, o.id) > (e.timestamp_begin, e.id))
+                  AND e.timestamp_begin >= COALESCE(ok.begun, '-infinity')
+                  AND (e.timestamp_begin, e.id) > (COALESCE(ok.begun, '-infinity'), COALESCE(ok.id, 0))
             ) streak
             WHERE v.is_active AND v.deleted_at IS NULL AND ($2::integer IS NULL OR v.id = $2) AND b.state IN ('active', 'filling') AND r.runs = $1 AND r.stalled = r.runs
             ORDER BY v.id, b.id

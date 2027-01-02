@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/Reason.hpp"
 #include "vault/Fwd.hpp"
 
 #include <cstdint>
@@ -30,7 +31,7 @@ struct BucketIdentity {
 };
 
 // Thrown wherever a protected bucket would be touched. Not an ops::Error: ops translate it to Denied.
-struct BucketProtected : std::runtime_error {
+struct BucketProtected : std::runtime_error, diag::Reasoned {
     BucketIdentity identity;
     explicit BucketProtected(BucketIdentity id);
 };

@@ -173,6 +173,7 @@ std::string BucketIdentity::toString() const {
 BucketProtected::BucketProtected(BucketIdentity id)
     : std::runtime_error("upstream bucket '" + id.bucket + "' is protected: Vaulthalla will not touch it until an "
                          "administrator unprotects it"),
+      Reasoned(diag::Code::BucketProtected),
       identity(std::move(id)) {}
 
 BucketIdentity identityFor(const vault::model::APIKey& key, const std::string& bucket) {

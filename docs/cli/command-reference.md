@@ -47,6 +47,7 @@ data (`destructive`); agents and paired devices are limited by it. A namespace h
 | `peer` |  |  | [vh peer](/cli/peer): Link this server with other Vaulthalla servers. |
 | `mirror` |  |  | [vh mirror](/cli/mirror): Mirror a vault between this server and a linked one. |
 | `audit` |  |  | [vh audit](/cli/audit): The tamper-evident audit trail: who did what, hash-chained and signed. |
+| `diag` |  |  | [vh diag](/cli/diag): Find out what is wrong: the findings with their likely causes, single runs and operations, what happened around a time, the log and the changed settings. |
 | `health` |  |  | [vh health](/cli/health): Health findings: what the server reports as wrong, and what was said about it. |
 | `secrets` | `secret` |  | [vh secrets](/cli/secrets): Manage internal secrets and rotate the masters that protect keys. |
 | `s3-gateway` | `s3gw` |  | [vh s3-gateway](/cli/s3-gateway): Manage the Vaulthalla S3-compatible gateway. |

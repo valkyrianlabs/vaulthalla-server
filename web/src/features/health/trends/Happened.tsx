@@ -34,7 +34,7 @@ export const useEvents = (range: (string | number)[], since: number, until: numb
 // Whether this account may open that run.
 export type Opens = (run: NonNullable<Moment['run']>) => boolean
 
-const WHAT: Record<Moment['kind'], string> = { opened: 'opened', changed: 'changed', cleared: 'cleared', started: '', sync_failed: '', configured: '' }
+const WHAT: Record<Moment['kind'], string> = { opened: 'opened', changed: 'changed', cleared: 'cleared', started: '', sync_failed: '', configured: '', fix: '' }
 
 // `open`: the classes of the findings that are open now, which can be looked at. `onAt`: the moment that is pointed at.
 export const Happened = ({ moments, hidesChanges, open, opens, onAt }: { moments: Moment[]; hidesChanges: boolean; open: Set<string>; opens: Opens; onAt?: (at: number | null) => void }) => (
