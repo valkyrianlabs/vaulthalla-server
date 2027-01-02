@@ -183,6 +183,12 @@ TEST(DiagGuess, ThinEvidenceGuessesNothing) {
     }
     EXPECT_EQ(causesOf(one(Code::Unknown)).note, "Not enough to go on.");
     EXPECT_TRUE(causesOf(Facts{}).causes.empty()) << "no facts at all";
+    auto unsaved = server("system.health.recovery_material");
+    unsaved.subjects.push_back({.kind = "vault", .id = "4", .detail = "its keys were never exported"});
+    EXPECT_EQ(causesOf(unsaved).note, "Nothing recorded says more than the finding itself.") << "it says why by itself";
+    auto older = server("system.storage.sync_failing");
+    older.subjects.push_back({.kind = "vault", .id = "4", .detail = "S3 GET failed (HTTP 403)"});
+    EXPECT_EQ(causesOf(older).note, "Not enough to go on.") << "a run from before failures had codes";
     const auto said = causesOf(one(Code::ManifestRefused));
     EXPECT_TRUE(said.causes.empty());
     EXPECT_EQ(said.note, "Nothing recorded says more than the finding itself.") << "the failure is known, its cause isn't";
@@ -277,6 +283,45 @@ TEST(DiagGuess, TheFirstFailureIsTheBucketsNotThePage) {
     EXPECT_EQ(firstFailure(syncs(dns, {bucket(2, 1, dns)})), kFirst + 100) << "another vault's is not this one's";
     EXPECT_EQ(firstFailure(server("system.health.services")), kFirst);
     EXPECT_EQ(firstFailure(Facts{}), std::nullopt);
+}
+
+// Two vaults in trouble for reasons of their own, one an hour and a half after the other.
+TEST(DiagGuess, AChangeCountsForWhatItIsAboutAndWhatBeganAfterIt) {
+    const auto region = failed(Code::S3WrongRegion, Stage::Listing, 301), bad = failed(Code::S3BadCredentials, Stage::Listing, 403, "SignatureDoesNotMatch");
+    auto facts = syncs(region, {bucket(1, 1, region), bucket(2, 2, bad)});
+    constexpr auto kSecond = kFirst + 5000;
+    facts.buckets[1].since = kSecond;
+    facts.subjects.push_back({.kind = "vault", .id = "2", .at = kSecond + 60, .failure = bad});
+    facts.happened = {{.kind = Happened::Kind::Setting, .at = kFirst - 60, .what = "the other vault's interval", .vaultId = 2},
+                      {.kind = Happened::Kind::Credential, .at = kSecond - 60, .what = "the second key", .credentialId = 2}};
+    const auto answer = causesOf(facts);
+    const auto* key = find(answer, "api_key_changed");
+    ASSERT_NE(key, nullptr) << nlohmann::json(answer).dump();
+    EXPECT_EQ(key->confidence, Confidence::Possible) << "of one of the two";
+    EXPECT_EQ(key->evidence.at(1).at, kSecond) << "the first failure it may have brought on";
+    EXPECT_EQ(find(answer, "setting_changed"), nullptr) << "what failed then is another vault";
+    facts.happened[1].credentialId = 1;
+    EXPECT_EQ(find(causesOf(facts), "api_key_changed"), nullptr) << "no bucket of this key was refused";
+    facts.happened[1].at = kFirst - 60;
+    const auto wrong = causesOf(facts);
+    ASSERT_NE(find(wrong, "wrong_region"), nullptr);
+    EXPECT_EQ(find(wrong, "wrong_region")->evidence.at(0).id, "credential_changed") << "the region is in the key";
+
+    using Stretches = std::vector<diag::guess::Stretch>;
+    EXPECT_EQ(stretches(facts), (Stretches{{kFirst - 86400, kSecond + 601}})) << "one look for what began close together";
+    facts.buckets[1].since = facts.subjects[1].at = kFirst + 5 * 86400;
+    EXPECT_EQ(stretches(facts).size(), 2u) << "and nothing read of the days between";
+}
+
+// "See its last syncs" is about the vault whose failure is told, not about the first one that fails.
+TEST(DiagGuess, TheLineIsForTheVaultOfTheEvidence) {
+    const auto region = failed(Code::S3WrongRegion), cert = failed(Code::NetCertificate);
+    auto facts = syncs(region, {bucket(1, 1, region), bucket(2, 2, cert)});
+    facts.subjects.push_back(vault(2, cert));
+    const auto answer = causesOf(facts);
+    const auto* own = find(answer, "own_certificates");
+    ASSERT_NE(own, nullptr);
+    EXPECT_EQ(own->look.shell, "vh vault sync runs 2");
 }
 
 TEST(DiagGuess, TheFactsAreWorded) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/Failure.hpp"
 #include "storage/s3/TransferObserver.hpp"
 #include "vault/model/RemoteRef.hpp"
 
@@ -139,6 +140,7 @@ struct Snapshot {
     Phase phase{Phase::Preparing};
     std::string status;        // once ended: sync::model::Event's
     std::string reason;        // once ended without success
+    std::optional<diag::Failure> failure{};   // the same as data
     unsigned failures_before{};   // passes in a row that failed before this one
 
     std::shared_ptr<const std::vector<Planned>> planned = std::make_shared<const std::vector<Planned>>();
@@ -165,7 +167,7 @@ public:
     void phase(Phase phase) const noexcept;
     void plan(std::vector<Planned> files, uint64_t removals, std::size_t streams) const noexcept;
     void removed() const noexcept;
-    void finish(std::string status, std::string reason) const noexcept;
+    void finish(std::string status, std::string reason, std::optional<diag::Failure> failure = {}) const noexcept;
 
     // When a byte last moved or a file last ended; none before the first.
     [[nodiscard]] std::optional<Clock::time_point> lastMove() const noexcept;

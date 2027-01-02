@@ -35,36 +35,34 @@ std::uint64_t diagNow() {
     return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count());
 }
 
-// What happened in a time that ends a little after a first failure, read once for all findings that began together.
+// What happened in a stretch of time, read once for all findings that began together.
 struct DiagHistory {
-    std::vector<DiagHappened> starts{};
-    std::vector<std::pair<std::optional<std::uint64_t>, DiagHappened>> changes{};   // with the vault it is about
+    std::vector<DiagHappened> happened{};
     bool withChanges = false;
 };
 
-DiagHistory diagHistory(const Actor& actor, const std::uint64_t first) {
+std::optional<std::uint64_t> diagKeyOf(const std::string& details) {
+    const auto j = nlohmann::json::parse(details, nullptr, false);
+    const auto it = j.is_object() ? j.find("api_key_id") : j.end();
+    return it != j.end() && it->is_number_unsigned() ? std::optional(it->get<std::uint64_t>()) : std::nullopt;
+}
+
+DiagHistory diagHistory(const Actor& actor, const guess::Stretch& time) {
     constexpr std::size_t kMost = 200;
-    const auto since = first > guess::kChangeWindow ? first - guess::kChangeWindow : 0;
-    const auto until = first + guess::kStartWindow + 1;
     DiagHistory out;
-    for (const auto& s : db::query::health::ServerStart::between(since, until, kMost)) {
+    for (const auto& s : db::query::health::ServerStart::between(time.since, time.until, kMost)) {
         const bool newer = s.previousVersion && *s.previousVersion != s.version;
-        out.starts.push_back({.kind = newer ? DiagHappened::Kind::NewVersion : DiagHappened::Kind::Started, .at = s.at,
-                              .what = newer ? *s.previousVersion + " to " + s.version : s.version});
+        out.happened.push_back({.kind = newer ? DiagHappened::Kind::NewVersion : DiagHappened::Kind::Started, .at = s.at,
+                                .what = newer ? *s.previousVersion + " to " + s.version : s.version});
     }
     if (!audit::canView(actor)) return out;
     out.withChanges = true;
-    for (const auto& r : audit::configChanges(actor, since * 1'000'000, until * 1'000'000, kMost))
-        if (auto h = happened(r.action, r.message, r.occurred_us / 1'000'000))
-            out.changes.emplace_back(r.vault_id ? std::optional<std::uint64_t>(*r.vault_id) : std::nullopt, std::move(*h));
-    return out;
-}
-
-std::set<std::uint64_t> diagVaults(const std::vector<vh::health::Subject>& subjects) {
-    std::set<std::uint64_t> out;
-    for (const auto& s : subjects)
-        if (s.kind == "vault" && !s.id.empty() && s.id.size() < 19 && std::ranges::all_of(s.id, [](const char c) { return c >= '0' && c <= '9'; }))
-            out.insert(std::stoull(s.id));
+    for (const auto& r : audit::configChanges(actor, time.since * 1'000'000, time.until * 1'000'000, kMost))
+        if (auto h = happened(r.action, r.message, r.occurred_us / 1'000'000)) {
+            if (r.vault_id) h->vaultId = *r.vault_id;
+            if (h->kind == DiagHappened::Kind::Credential) h->credentialId = diagKeyOf(r.details);
+            out.happened.push_back(std::move(*h));
+        }
     return out;
 }
 
@@ -137,23 +135,24 @@ void addLikely(const Actor& actor, vh::health::Snapshot& snapshot) noexcept {
             }
         };
         const bool haveBuckets = read("the buckets' state", [&] { buckets = db::query::health::Diagnosis::buckets(); });
-        std::map<std::uint64_t, DiagHistory> histories;
+        std::map<guess::Stretch, DiagHistory> histories;
         for (auto& finding : snapshot.findings) {
             guess::Facts facts{.finding = finding.raised.code, .now = diagNow(), .openedAt = finding.openedAt, .opened7d = finding.opened7d,
                                .evidence = finding.raised.why.evidence, .subjects = finding.raised.why.subjects, .buckets = buckets};
             if (!haveBuckets) facts.missing.emplace_back("buckets");
-            if (const auto first = guess::firstFailure(facts)) {
-                auto it = histories.find(*first);
+            const auto lacks = [&](const std::string& what) {
+                if (!std::ranges::contains(facts.missing, what)) facts.missing.push_back(what);
+            };
+            for (const auto& time : guess::stretches(facts)) {
+                auto it = histories.find(time);
                 if (it == histories.end())
-                    (void)read("what happened before", [&] { it = histories.emplace(*first, diagHistory(actor, *first)).first; });
-                if (it == histories.end()) facts.missing.emplace_back("events");
-                else {
-                    facts.happened = it->second.starts;
-                    const auto vaults = diagVaults(facts.subjects);
-                    for (const auto& [vault, change] : it->second.changes)
-                        if (!vault || vaults.empty() || vaults.contains(*vault)) facts.happened.push_back(change);
-                    if (!it->second.withChanges) facts.missing.emplace_back("config_changed");
+                    (void)read("what happened before", [&] { it = histories.emplace(time, diagHistory(actor, time)).first; });
+                if (it == histories.end()) {
+                    lacks("events");
+                    continue;
                 }
+                std::ranges::copy(it->second.happened, std::back_inserter(facts.happened));
+                if (!it->second.withChanges) lacks("config_changed");
             }
             finding.likely = guess::causesOf(facts);
         }

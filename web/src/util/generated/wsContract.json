@@ -24197,6 +24197,16 @@
           ]
         },
         {
+          "description": "The same as data (capability diag.failures).",
+          "model": "Failure",
+          "name": "failure",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
           "description": "Epoch seconds.",
           "name": "started_at",
           "required": true,
@@ -37865,7 +37875,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "92ef4cb5a47e8adfbfeb0659e7c7caeb8f48f3279708160ead2ec5709d0710cc",
+  "models_hash": "dfb2ccc8ef42ab6ca7be36f4bcab8ac028bf2e2cd782755b52eda470d5938c3e",
   "protocol": {
     "min": 1,
     "version": 1

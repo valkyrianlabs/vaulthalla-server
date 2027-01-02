@@ -327,17 +327,19 @@ namespace vh::storage::s3 {
         headers.add("Authorization: " + authHeader);
         for (const auto& [k, v] : hdrMap) headers.add(k + ": " + v);
 
-        std::string response;
+        std::string response, answered;
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.list);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeToString);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
+        curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, writeToString);
+        curl_easy_setopt(curl, CURLOPT_HEADERDATA, &answered);
 
         const CURLcode res = curl_easy_perform(curl);
         long http = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http);
         if (res != CURLE_OK || http != 200)
-            throw diag::Error(reasons::of(res, http, response),
+            throw diag::Error(reasons::of(res, http, response, answered),
                               fmt::format("ListObjectsV2 failed (CURL {}, HTTP {}): {}", static_cast<int>(res), http,
                                           aws::redactSignedEcho(response).substr(0, 512)));
 

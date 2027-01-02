@@ -210,6 +210,8 @@ TEST(DiagRedact, WhatTellsNothingStays) {
              "user not found, bucket is paused, vault 12 has no key",
              "[ops::api_keys] API key 3 updated",
              "std::bad_alloc in vh::sync::Cloud",
+             "[S3Provider] getHeadObject failed for .vaulthalla/root: CURL=7 HTTP=0",
+             "S3 GET failed for .vaulthalla/index-v1.json (HTTP 503)",
              "SQLSTATE 23505, errno 28 (No space left on device)",
          })
         EXPECT_EQ(once(line), line);
@@ -217,6 +219,14 @@ TEST(DiagRedact, WhatTellsNothingStays) {
     for (const std::string code : {"AccessDenied", "SignatureDoesNotMatch", "InvalidAccessKeyId", "RequestTimeTooSkewed", "NoSuchBucket", "SlowDown", "ServiceUnavailable",
                                    "AuthorizationHeaderMalformed", "ExpiredToken", "PreconditionFailed", "XAmzContentSHA256Mismatch"})
         EXPECT_EQ(once("answer " + code + " (HTTP 400)"), "answer " + code + " (HTTP 400)");
+}
+
+// Vaulthalla's own objects are named in the log, but only where nothing of a person's is around them.
+TEST(DiagRedact, AnOwnObjectInALongerPathIsThatPath) {
+    for (const std::string line : {"failed for Jane Doe/.vaulthalla/root", "failed for .vaulthalla/root/Jane Doe", "failed for /srv/jane/.vaulthalla/root", "failed for .vaulthalla/root-jane"})
+        EXPECT_EQ(lower(once(line)).find("jane"), std::string::npos) << once(line);
+    EXPECT_EQ(once("v=SmFuZQ=="), "v=[removed: encoded text]") << "padding is still padding";
+    EXPECT_EQ(once("x_SmFuZQ== went"), "x_[removed: encoded text] went");
 }
 
 TEST(DiagRedact, ABrokenLineStaysText) {

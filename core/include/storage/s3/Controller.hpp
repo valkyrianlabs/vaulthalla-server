@@ -624,8 +624,9 @@ namespace vh::storage::s3 {
         private:
             bool connection_;
         };
-        // The typed failure of a GET the provider answered with a non-2xx status.
-        [[noreturn]] static void throwGetFailed(const std::string &key, long status, const std::string &errorBody);
+        // The typed failure of a GET the provider answered with a non-2xx status. `headers`: the raw ones of the answer, which alone
+        // have the bucket's region after a redirect.
+        [[noreturn]] static void throwGetFailed(const std::string &key, long status, const std::string &errorBody, const std::string &headers);
         // Throws before the request is sent when the bucket is protected, the remote's access doesn't allow it, or a
         // budget is spent. Not `gated`: whatever the access.
         void recordRequest(RequestKind kind, uint64_t amount = 1, bool gated = true) const;

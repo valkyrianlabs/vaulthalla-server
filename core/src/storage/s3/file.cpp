@@ -164,6 +164,10 @@ void Controller::downloadObject(const std::filesystem::path& key,
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeFn);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &writeCtx);
+    curl::boundWait(curl);
+    std::string answered;
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, curl::writeToString);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &answered);
 
     const CURLcode res = curl_easy_perform(curl);
     long status = 0;
@@ -186,6 +190,6 @@ void Controller::downloadObject(const std::filesystem::path& key,
         in.close();
         std::error_code ec;
         std::filesystem::remove(outputPath, ec);
-        throwGetFailed(key.string(), status, body);
+        throwGetFailed(key.string(), status, body, answered);
     }
 }

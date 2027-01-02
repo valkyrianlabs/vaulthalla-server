@@ -506,6 +506,9 @@ struct Redactor::Pass {
             const auto run = std::string_view(s).substr(i, end - i);
             auto padded = end;
             while (padded < s.size() && s[padded] == '=' && padded < end + 2) ++padded;
+            // "CURL=7": padding fills a group of four, and nothing goes on after it.
+            if (padded < s.size() && (isAlnum(s[padded]) || s[padded] == '=')) padded = end;
+            const auto isPadded = [&](const std::size_t length) { return padded > end && (length + padded - end) % 4 == 0; };
 
             if (run.starts_with("eyJ")) {   // a JSON web token goes on after its dots
                 auto stop = end;
@@ -514,7 +517,7 @@ struct Redactor::Pass {
             }
             if (const auto id = std::string(run.substr(0, 36)); isUuid(id) && (run.size() == 36)) return Match{i, end, r.token(Kind::Id, id)};
             if (looksSecret(run)) return Match{i, padded, removedAs(kSecret)};
-            if (isEncodedText(run, padded > end)) return Match{i, padded, removedAs(kEncodedText)};
+            if (isEncodedText(run, isPadded(run.size()))) return Match{i, padded, removedAs(kEncodedText)};
             // "backup_cGhvdG9z_old": what joins words may be of the alphabet or not.
             for (auto part = i; part < end;) {
                 const auto stop = std::min(s.find_first_of("-_+/", part), end);
@@ -522,7 +525,7 @@ struct Redactor::Pass {
                 const bool last = stop == end;
                 if (!piece.empty() && piece.size() < run.size()) {
                     if (looksSecret(piece)) return Match{part, last ? padded : stop, removedAs(kSecret)};
-                    if (isEncodedText(piece, last && padded > end)) return Match{part, last ? padded : stop, removedAs(kEncodedText)};
+                    if (isEncodedText(piece, last && isPadded(piece.size()))) return Match{part, last ? padded : stop, removedAs(kEncodedText)};
                 }
                 part = stop + 1;
             }
@@ -559,6 +562,23 @@ struct Redactor::Pass {
         if (std::ranges::all_of(run, isDigit)) return false;
         const auto bytes = base64Decoded(run);
         return bytes && isText(*bytes);
+    }
+
+    // The objects of its own that Vaulthalla keeps in every bucket: the same words everywhere, and most lines about a bucket that
+    // can't be reached name one. Only where they stand alone: in a longer path it is that path.
+    std::optional<Match> ownObject(const std::string& s, const std::size_t from) {
+        static constexpr std::array<std::string_view, 2> kOwn{".vaulthalla/index-v1.json", ".vaulthalla/root"};
+        for (auto at = s.find(".vaulthalla/", from); at != std::string::npos; at = s.find(".vaulthalla/", at + 1)) {
+            if (at > 0 && (isWordByte(s[at - 1]) || std::string_view{"/.-_~\\"}.find(s[at - 1]) != std::string_view::npos)) continue;
+            for (const auto own : kOwn) {
+                if (!std::string_view(s).substr(at).starts_with(own)) continue;
+                const auto end = at + own.size();
+                const auto next = end < s.size() ? s[end] : ' ';
+                if (isWordByte(next) || next == '/' || next == '-' || next == '_' || (next == '.' && end + 1 < s.size() && isWordByte(s[end + 1]))) continue;
+                return Match{at, end, std::string(own)};
+            }
+        }
+        return std::nullopt;
     }
 
     // What stands in quotes is a name or a value, and its end is known.
@@ -738,7 +758,7 @@ std::string Redactor::text(const std::string_view raw) {
     }
     pass.pieces.push_back({std::move(clean)});
     // Secrets before names; what has a known end before what hasn't.
-    for (const auto rule : {&Pass::block, &Pass::link, &Pass::secret, &Pass::run64, &Pass::quoted, &Pass::path, &Pass::email, &Pass::known,
+    for (const auto rule : {&Pass::block, &Pass::link, &Pass::secret, &Pass::run64, &Pass::ownObject, &Pass::quoted, &Pass::path, &Pass::email, &Pass::known,
                             &Pass::address, &Pass::dotted, &Pass::named})
         pass.run(rule);
     std::string out;

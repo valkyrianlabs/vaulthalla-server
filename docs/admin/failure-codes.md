@@ -73,7 +73,7 @@ The provider was never reached, or the connection broke.
 | --- | --- | --- | --- | --- |
 | `net.dns` | The provider's address couldn't be looked up. | Network | yes | Check this server's DNS and the endpoint's spelling |
 | `net.connect` | No connection to the provider could be made. | Network | yes | Check the firewall, and the endpoint's port |
-| `net.timeout` | The provider didn't answer in time. | Network | yes | Check the connection. A provider under load answers late too |
+| `net.timeout` | The provider didn't answer in time. | Network | yes | Check the connection. A provider under load answers late too. A request that moves nothing for 60 seconds is given up |
 | `net.lost` | The connection to the provider was lost. | Network | yes | Nothing, if it passes. Otherwise look for a proxy or firewall that cuts long connections |
 | `net.tls` | No secure connection to the provider could be made. | Network | yes | Check the endpoint's `https://` and port, and for a proxy that inspects traffic |
 | `net.certificate` | The provider's certificate isn't trusted here. | Something this server depends on | no | Install the certificate authority the provider uses on this server, or its updates |

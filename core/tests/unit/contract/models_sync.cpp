@@ -60,7 +60,8 @@ struct SyncPasses {
             const auto pass = start(0);
             pass.transfer(1).start();
             pass.transfer(1).failed("the connection was lost");
-            pass.finish("error", "1 async sync operation(s) failed");
+            pass.finish("error", "1 async sync operation(s) failed",
+                        vh::diag::failure({.code = vh::diag::Code::S3AccessDenied}, vh::diag::Stage::Upload, "1 async sync operation(s) failed"));
         }
         last = ops::sync_status::passJson(*registry->read(remote).last, {true}, true);
 

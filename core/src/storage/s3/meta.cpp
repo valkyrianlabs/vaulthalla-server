@@ -137,6 +137,7 @@ void Controller::setObjectContentHash(const std::filesystem::path &key, const st
     for (const auto &[k, v]: hdrMap) headers.add(k + ": " + v);
 
     HttpResponse resp = performCurl([&](CURL *h) {
+        curl::boundWait(h, curl::kSilenceAtWork);
         curl_easy_setopt(h, CURLOPT_URL, url.c_str());
         curl_easy_setopt(h, CURLOPT_CUSTOMREQUEST, "PUT");
         curl_easy_setopt(h, CURLOPT_HTTPHEADER, headers.get());
@@ -180,6 +181,7 @@ void Controller::setObjectEncryptionMetadata(const std::string &key, const std::
     for (const auto &[k, v]: hdrMap) headers.add(k + ": " + v);
 
     HttpResponse resp = performCurl([&](CURL *h) {
+        curl::boundWait(h, curl::kSilenceAtWork);
         curl_easy_setopt(h, CURLOPT_URL, url.c_str());
         curl_easy_setopt(h, CURLOPT_CUSTOMREQUEST, "PUT");
         curl_easy_setopt(h, CURLOPT_HTTPHEADER, headers.get());

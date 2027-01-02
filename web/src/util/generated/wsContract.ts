@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = '68856fb941b38c9cb103b686661a3203b1acd9b994d1ef01d5f8d15bf54a56a7'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '92ef4cb5a47e8adfbfeb0659e7c7caeb8f48f3279708160ead2ec5709d0710cc'
+export const WS_MODELS_HASH = 'dfb2ccc8ef42ab6ca7be36f4bcab8ac028bf2e2cd782755b52eda470d5938c3e'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -3592,6 +3592,7 @@ export interface WsModels {
     phase: 'preparing' | 'comparing' | 'transferring' | 'finishing' | null
     status: 'running' | 'success' | 'stalled' | 'error' | 'cancelled' | 'pending'
     reason: string | null
+    failure?: WsModels['Failure'] | null
     started_at: number
     ended_at: number | null
     total: WsModels['SyncTally']

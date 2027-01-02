@@ -15,6 +15,9 @@
 // compared byte for byte (the vl-sigv4 data-path migration was checked that way against the code before it).
 
 #include "../helpers/aws_sessions.hpp"
+#include "../helpers/db_suite.hpp"
+#include "../helpers/remote_of.hpp"
+#include "ops/Vaults.hpp"
 #include "recovery/usage/Ledger.hpp"
 #include "storage/RemoteAccess.hpp"
 #include "storage/s3/Controller.hpp"
@@ -559,6 +562,89 @@ TEST(S3DownloadErrors, NeverCarryTheSessionTokenS3Echoes) {
     }
 }
 
+// A redirect names the bucket's region in a header alone, and a provider's support asks for the request id: neither may be lost on the
+// way from any of the downloads (a sync's first request is one).
+TEST(S3DownloadErrors, KeepWhatOnlyTheHeadersSay) {
+    using namespace s3wire;
+    CaptureServer elsewhere([](const Captured&) {
+        return httpResponse(301, "Moved Permanently", "<Error><Code>PermanentRedirect</Code></Error>",
+                            {"x-amz-bucket-region: eu-west-1", "x-amz-request-id: R1"});
+    });
+    const vh::test::aws_sessions::Fake aws;
+    const s3::Controller bucket{
+        vh::test::aws_sessions::rolesAnywhereKey("http://127.0.0.1:" + std::to_string(elsewhere.port())), "vh-wire-bucket"};
+    const auto dir = std::filesystem::temp_directory_path() / ("vh-wire-headers-" + std::to_string(::getpid()));
+    std::filesystem::create_directories(dir);
+    std::vector<uint8_t> out;
+    const std::pair<const char*, std::function<void()>> downloads[] = {
+        {"stream", [&] { (void)bucket.streamObject("a.txt", {}, [](auto) {}); }},
+        {"buffer", [&] { bucket.downloadToBuffer("a.txt", out); }},
+        {"file", [&] { bucket.downloadObject("a.txt", dir / "a.txt"); }}};
+    for (const auto& [name, download] : downloads) {
+        vh::diag::Reason why;
+        try {
+            download();
+        } catch (const std::exception& e) {
+            why = vh::diag::reasonOf(e);
+        }
+        EXPECT_EQ(why.code, vh::diag::Code::S3WrongRegion) << name;
+        ASSERT_TRUE(why.upstream) << name;
+        EXPECT_EQ(why.upstream->region, "eu-west-1") << name;
+        EXPECT_EQ(why.upstream->request_id, "R1") << name;
+    }
+    std::filesystem::remove_all(dir);
+}
+
+// A provider that takes the connection and never answers (the kernel completes the handshake; nobody accepts): every kind of request
+// ends, and says net.timeout. One without a bound would hold its sync until the server is restarted.
+TEST_F(S3DataPathWire, NoRequestWaitsForeverForAnAnswer) {
+    using namespace s3wire;
+    const int silent = ::socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    ASSERT_EQ(::bind(silent, reinterpret_cast<sockaddr*>(&addr), sizeof addr), 0);
+    ASSERT_EQ(::listen(silent, 64), 0);
+    socklen_t len = sizeof addr;
+    ::getsockname(silent, reinterpret_cast<sockaddr*>(&addr), &len);
+    auto other = std::make_shared<vh::vault::model::APIKey>(*key);
+    other->endpoint = "http://127.0.0.1:" + std::to_string(ntohs(addr.sin_port));
+    const s3::Controller c{other, "vh-wire-bucket"};
+    const auto file = scratch / "upload.bin";
+    std::ofstream(file, std::ios::binary) << "file body";
+
+    legacy::setWaitForTesting(std::chrono::milliseconds(20));
+    std::vector<uint8_t> out;
+    std::string etag;
+    const std::pair<const char*, std::function<void()>> requests[] = {
+        {"put from a buffer", [&] { c.uploadBufferWithMetadata("k", bytesOf("x"), s3::RequestOptions{}); }},
+        {"put from a file", [&] { c.uploadObjectWithMetadata("k", file, s3::RequestOptions{}); }},
+        {"get to a buffer", [&] { c.downloadToBuffer("k", out); }},
+        {"get to a file", [&] { c.downloadObject("k", scratch / "down.bin"); }},
+        {"get as a stream", [&] { (void)c.streamObject("k", {}, [](auto) {}); }},
+        {"copy (hash)", [&] { c.setObjectContentHash("k", "abc", s3::RequestOptions{}); }},
+        {"copy (encryption)", [&] { c.setObjectEncryptionMetadata("k", "aXY=", 1, s3::RequestOptions{}); }},
+        {"delete", [&] { c.deleteObject("k"); }},
+        {"list", [&] { (void)c.listObjectKeysPage(); }},
+        {"begin parts", [&] { (void)c.initiateMultipartUpload("k", s3::RequestOptions{}); }},
+        {"part", [&] { c.uploadPart("k", "u", 1, "part", etag); }},
+        {"join parts", [&] { c.completeMultipartUpload("k", "u", {"\"e\""}); }},
+        {"take parts back", [&] { c.abortMultipartUpload("k", "u"); }}};
+    for (const auto& [name, request] : requests) {
+        auto code = vh::diag::Code::Unknown;
+        try {
+            request();
+        } catch (const std::exception& e) {
+            code = vh::diag::reasonOf(e).code;
+        }
+        EXPECT_EQ(code, vh::diag::Code::NetTimeout) << name;
+    }
+    EXPECT_FALSE(c.getHeadObject("k"));
+    EXPECT_EQ(s3::Controller::lastHeadOutcome().why.code, vh::diag::Code::NetTimeout);
+    legacy::setWaitForTesting(std::nullopt);
+    ::close(silent);
+}
+
 // Header values are signed the way S3 reads them: trimmed, inner whitespace collapsed (SigV4). The old signer signed
 // them verbatim, so a value like this one never verified; no data-path caller sends one (test_sigv4_goldens.cpp,
 // legacySignerDeviations), and the request still goes out with the value as the caller wrote it.
@@ -665,12 +751,19 @@ TEST(S3MultipartCancelledByProvider, ANoSuchUploadFailsTheAttemptAndTheNextStart
 
 // Pausing a remote (or closing its access) stops an upload at its next part, and the parts already sent are taken back:
 // left in the bucket, the provider would go on billing them.
-TEST(S3MultipartPaused, NoFurtherPartIsSentAndTheSentOnesAreTakenBack) {
+// With a database: the upload of a vault's bucket is recorded before its first part (storage/OpenUploads.hpp).
+class S3MultipartPausedDb : public vh::test::db::Suite {
+protected:
+    static void SetUpTestSuite() { (void)setUpDbSuite("s3_multipart_paused"); }
+    static void TearDownTestSuite() { tearDownDbSuite(); }
+};
+
+TEST_F(S3MultipartPausedDb, NoFurtherPartIsSentAndTheSentOnesAreTakenBack) {
     using namespace s3wire;
     namespace access = vh::storage::remote_access;
-    constexpr vh::vault::model::RemoteRef kRemote{.vault_id = 987'001, .id = 987'002};
+    const auto remote = vh::giveRemote(vh::ops::vaults::create(superUser, {.name = "pause_unit", .type = vh::vault::model::VaultType::Local, .owner_id = superUser->id})->id);
     CaptureServer server([&](const Captured& r) {
-        if (r.method == "PUT") access::follow(kRemote, vh::vault::model::RemoteState::Paused);   // while the first part is on its way
+        if (r.method == "PUT") access::follow(remote, vh::vault::model::RemoteState::Paused);   // while the first part is on its way
         return answerLikeS3(r);
     });
     vh::storage::upstream::guard::setForTesting({});
@@ -678,7 +771,7 @@ TEST(S3MultipartPaused, NoFurtherPartIsSentAndTheSentOnesAreTakenBack) {
         7, "pause-unit", vh::vault::model::S3Provider::AWS, "AKIAPAUSEUNIT0000000", "pause+secret=000000000000000000000",
         "us-east-2", "http://127.0.0.1:" + std::to_string(server.port()));
     s3::Controller controller{key, "vh-pause-bucket"};
-    controller.setUsageRemote(kRemote);
+    controller.setUsageRemote(remote);
     const s3::RequestOptions options;
 
     EXPECT_THROW(controller.uploadLargeObject("big.bin", bytesOf("0123456789"), 4, options), std::runtime_error);
@@ -688,7 +781,7 @@ TEST(S3MultipartPaused, NoFurtherPartIsSentAndTheSentOnesAreTakenBack) {
     EXPECT_THROW(controller.deleteObject("big.bin"), access::Restricted);
     EXPECT_TRUE(server.take().empty());
 
-    access::follow(kRemote, vh::vault::model::RemoteState::Active);
+    access::follow(remote, vh::vault::model::RemoteState::Active);
     EXPECT_NO_THROW(controller.deleteObject("big.bin"));
     EXPECT_EQ(server.take().size(), 1u);
     vh::recovery::usage::resetForTesting();

@@ -15,6 +15,7 @@
 #include "../helpers/versioned_bucket.hpp"
 #include "../helpers/remote_of.hpp"
 
+#include "ops/APIKeys.hpp"
 #include "ops/SyncStatus.hpp"
 #include "ops/Vaults.hpp"
 #include "storage/RemoteAccess.hpp"
@@ -843,6 +844,24 @@ TEST_F(SyncPassSchedulingDb, ScopedAndInterruptedPassesAreNotRescheduled) {
     EXPECT_TRUE(midPass->isInterrupted());
     EXPECT_FALSE(midPass->isRunning());
     EXPECT_EQ(timesQueued(midPass), 0u);
+}
+
+// Whoever puts a key right starts a sync next, and the fix for a wrong region does so itself.
+TEST_F(SyncPassSchedulingDb, AChangedApiKeyIsTheOneTheNextPassHas) {
+    const auto v = vault();
+    const auto own = std::make_shared<sync::Controller>();
+    runtime::Deps::setSyncController(own);
+    own->refreshEngines();
+    const auto keyOfTask = [&] {
+        for (const auto& task : own->queuedTasks())
+            if (task->remoteRef() == remoteOf(v.id())) return std::static_pointer_cast<storage::CloudEngine>(task->engine)->onlyRemote().apiKey();
+        return std::shared_ptr<vault::model::APIKey>{};
+    };
+    ASSERT_TRUE(keyOfTask());
+    (void)ops::api_keys::update(superUser, keyOfTask()->id, {.region = "eu-north-1"});
+    runtime::Deps::setSyncController(controller);
+    ASSERT_TRUE(keyOfTask());
+    EXPECT_EQ(keyOfTask()->region, "eu-north-1");
 }
 
 // Whoever stops a pass: it is cancelled at that moment, says why, and keeps what it did. No failure, and no backing off.

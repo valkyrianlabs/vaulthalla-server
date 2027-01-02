@@ -153,6 +153,7 @@ std::string Controller::initiateMultipartUpload(
     for (const auto& [k, v] : hdrMap) headers.add(k + ": " + v);
 
     std::string response;
+    curl::boundWait(curl);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_POST, 1L);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.list);
@@ -218,10 +219,7 @@ void Controller::uploadPart(const std::filesystem::path& key, const std::string&
     std::string respHdr;
     std::string respBody;
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    // As for a buffer upload: a connection that stalls or dies without a word fails the part instead of holding it.
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
-    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
-    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 60L);
+    curl::boundWait(curl);
     curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PUT");
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.list);
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, partData.data());
@@ -280,6 +278,7 @@ void Controller::completeMultipartUpload(const std::filesystem::path& key, const
 
     std::string response;
     std::string responseHeaders;
+    curl::boundWait(curl, curl::kSilenceAtWork);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "POST");
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.list);
@@ -341,14 +340,12 @@ void Controller::abortMultipartUpload(const std::filesystem::path& key, const st
     headers.add("Authorization: " + authHeader);
     for (const auto& [k, v] : hdrMap) headers.add(k + ": " + v);
 
+    curl::boundWait(curl);
     std::string response;
     std::string responseHeaders;
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "DELETE");
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.list);
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
-    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
-    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 60L);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeToString);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, writeToString);

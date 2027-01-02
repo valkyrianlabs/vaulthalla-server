@@ -51,21 +51,60 @@ struct Case {
     std::size_t failing = 0, buckets = 0, credentials = 0;
     bool sameKeyWorks = false;
     std::optional<std::uint64_t> first{};
+    std::set<std::uint64_t> vaults{};        // the finding's
 
     [[nodiscard]] std::size_t failures(const std::function<bool(const Failure&)>& is) const {
         return static_cast<std::size_t>(std::ranges::count_if(seen, [&](const Seen& s) { return is(s.failure); }));
     }
     [[nodiscard]] bool all(const std::function<bool(const Failure&)>& is) const { return !seen.empty() && failures(is) == seen.size(); }
-    // The newest thing of a kind no more than `window` before the first failure.
-    [[nodiscard]] const Happened* before(const Happened::Kind kind, const std::uint64_t window) const {
-        const Happened* found = nullptr;
-        for (const auto& h : facts.happened)
-            if (first && h.kind == kind && h.at <= *first && *first - h.at <= window &&
-                (!found || std::pair(h.at, h.what) > std::pair(found->at, found->what)))
-                found = &h;
-        return found;
+
+    // Whether what fails there is something the change is about.
+    [[nodiscard]] bool concerns(const Happened& h, const Seen& s) const {
+        if (h.vaultId && s.vaultId && *h.vaultId != *s.vaultId) return false;
+        return !h.credentialId || !s.vaultId ||
+               std::ranges::any_of(facts.buckets, [&](const Bucket& b) { return b.vaultId == *s.vaultId && b.credentialId == *h.credentialId; });
     }
 };
+
+// What came shortly before failures it may have brought on.
+struct Before {
+    const Happened* what{};
+    std::uint64_t first{};        // when the first of those failures began
+    std::size_t explains{};       // how many
+};
+
+std::uint64_t beganAt(const Facts& facts, const Seen& s) {
+    auto first = s.at;
+    for (const auto& b : facts.buckets)
+        if (s.vaultId && b.vaultId == *s.vaultId && b.failing && b.since && (!first || *b.since < *first)) first = b.since;
+    return first.value_or(facts.openedAt.value_or(0));
+}
+
+// The newest thing of a kind no more than `window` before the first failure of a vault it is about, among the failures that `is`
+// takes. Without recorded failures: before the finding began.
+std::optional<Before> before(const Case& c, const Happened::Kind kind, const std::uint64_t window, const std::function<bool(const Failure&)>& is) {
+    std::optional<Before> found;
+    const auto shortlyBefore = [&](const Happened& h, const std::uint64_t first) { return h.at <= first && first - h.at <= window; };
+    for (const auto& h : c.facts.happened) {
+        if (h.kind != kind || (found && std::pair(h.at, h.what) <= std::pair(found->what->at, found->what->what))) continue;
+        Before b{.what = &h};
+        if (c.seen.empty()) {
+            if (!c.first || !shortlyBefore(h, *c.first) || (h.vaultId && !c.vaults.empty() && !c.vaults.contains(*h.vaultId))) continue;
+            b.first = *c.first;
+        } else {
+            for (const auto& s : c.seen) {
+                const auto first = beganAt(c.facts, s);
+                if (!is(s.failure) || !c.concerns(h, s) || !shortlyBefore(h, first)) continue;
+                b.first = b.explains++ == 0 ? first : std::min(b.first, first);
+            }
+            if (b.explains == 0) continue;
+        }
+        found = b;
+    }
+    return found;
+}
+// Likely only when it may have brought on all of it.
+Confidence ifAllOf(const Case& c, const Before& b) { return b.explains == c.seen.size() ? Confidence::Likely : Confidence::Possible; }
 
 bool atBucket(const Failure& f) {
     const auto id = entryOf(f.code).id;
@@ -84,7 +123,7 @@ bool isUnexplained(const Failure& f) { return f.code == Code::Unknown || f.code 
 
 Case caseOf(const Facts& facts) {
     Case c{.facts = facts};
-    std::set<std::uint64_t> vaults;
+    auto& vaults = c.vaults;
     for (const auto& s : facts.subjects) {
         std::optional<std::uint64_t> vault;
         if (s.kind == "vault" && !s.id.empty() && s.id.size() < 19 && s.id.find_first_not_of("0123456789") == std::string::npos) vault = std::stoull(s.id);
@@ -134,9 +173,9 @@ Fact failureFact(const Case& c, const std::function<bool(const Failure&)>& which
     if (!newest) return {.id = "failure", .label = "Failed with", .value = ""};
     const auto n = c.failures(which);
     return {.id = "failure", .label = "Failed with", .value = inShort(newest->failure) + (n > 1 ? " (" + std::to_string(n) + " of " + std::to_string(c.seen.size()) + ")" : ""),
-            .at = newest->at};
+            .at = newest->at, .vaultId = newest->vaultId};
 }
-Fact firstFact(const Case& c) { return {.id = "first_failure", .label = "First failure", .value = "", .at = c.first}; }
+Fact firstFact(const std::optional<std::uint64_t> at) { return {.id = "first_failure", .label = "First failure", .value = "", .at = at}; }
 Fact happenedFact(const Happened& h) {
     static constexpr std::array<std::pair<std::string_view, std::string_view>, 4> kLabels{{
         {"server_started", "Vaulthalla started"}, {"version_changed", "New version"}, {"setting_changed", "Setting changed"}, {"credential_changed", "API key or sign-in changed"}}};
@@ -174,6 +213,16 @@ std::optional<Draft> saidSo(const Case& c) {
     return Draft{ifAll(c, is(kCode)), {failureFact(c, is(kCode))}};
 }
 
+// The same of what is in the API key: a change of it shortly before is told, too.
+template <Code kCode>
+std::optional<Draft> saidSoOfKey(const Case& c) {
+    auto draft = saidSo<kCode>(c);
+    if (!draft) return draft;
+    if (const auto changed = before(c, Happened::Kind::Credential, kChangeWindow, is(kCode)))
+        draft->evidence.insert(draft->evidence.begin(), {happenedFact(*changed->what), firstFact(changed->first)});
+    return draft;
+}
+
 bool isStartFinding(const std::string& finding) {
     static constexpr std::array<std::string_view, 6> kClasses{"system.health.services", "system.health.components", "system.health.listeners",
                                                               "system.health.fuse_missing", "system.health.database", "system.db.disconnected"};
@@ -204,9 +253,9 @@ constexpr auto kHints = std::to_array<Hint>({
 
     {"api_key_changed", "credential", "The API key, or the way this server signs in, was changed shortly before, and the provider doesn't accept it now.",
      apiKeys, [](const Case& c) -> std::optional<Draft> {
-        const auto* changed = c.before(Happened::Kind::Credential, kChangeWindow);
-        if (!changed || c.failures(isRefusal) == 0) return std::nullopt;
-        return Draft{ifAll(c, isRefusal), {happenedFact(*changed), firstFact(c), failureFact(c, isRefusal)}};
+        const auto changed = before(c, Happened::Kind::Credential, kChangeWindow, isRefusal);
+        if (!changed || changed->explains == 0) return std::nullopt;
+        return Draft{ifAllOf(c, *changed), {happenedFact(*changed->what), firstFact(changed->first), failureFact(c, isRefusal)}};
     }},
     {"api_key_cannot_write", "credential", "The API key may read the bucket, but not change it.", lastSyncs, [](const Case& c) -> std::optional<Draft> {
         const auto writing = [](const Failure& f) {
@@ -239,14 +288,14 @@ constexpr auto kHints = std::to_array<Hint>({
     }},
 
     {"clock", "clock", "This server's clock is wrong, so the provider refuses its signatures.", clockLine, saidSo<Code::S3ClockSkew>},
-    {"bucket_gone", "bucket", "The bucket was deleted or renamed at the provider, or the API key belongs to another account.", lastSyncs, saidSo<Code::S3NoSuchBucket>},
-    {"wrong_region", "bucket", "The region or the address in the API key isn't the bucket's.", apiKeys, saidSo<Code::S3WrongRegion>},
+    {"bucket_gone", "bucket", "The bucket was deleted or renamed at the provider, or the API key belongs to another account.", lastSyncs, saidSoOfKey<Code::S3NoSuchBucket>},
+    {"wrong_region", "bucket", "The region or the address in the API key isn't the bucket's.", apiKeys, saidSoOfKey<Code::S3WrongRegion>},
 
     {"address_changed", "reach", "The API key was changed shortly before, and the provider's address in it may be wrong.", apiKeys,
      [](const Case& c) -> std::optional<Draft> {
-        const auto* changed = c.before(Happened::Kind::Credential, kChangeWindow);
-        if (!changed || c.failures(isUnreachable) == 0 || (c.spread == Spread::Everything && c.credentials > 1)) return std::nullopt;
-        return Draft{ifAll(c, isUnreachable), {happenedFact(*changed), firstFact(c), failureFact(c, isUnreachable)}};
+        const auto changed = before(c, Happened::Kind::Credential, kChangeWindow, isUnreachable);
+        if (!changed || changed->explains == 0 || (c.spread == Spread::Everything && c.credentials > 1)) return std::nullopt;
+        return Draft{ifAllOf(c, *changed), {happenedFact(*changed->what), firstFact(changed->first), failureFact(c, isUnreachable)}};
     }},
     {"name_lookup", "reach", "This server can't look up names: no bucket can be reached, whoever its provider is.", lookupLine, [](const Case& c) -> std::optional<Draft> {
         if (c.spread != Spread::Everything || c.credentials < 2 || !c.all(is(Code::NetDns))) return std::nullopt;
@@ -311,7 +360,7 @@ constexpr auto kHints = std::to_array<Hint>({
         if (c.failures(is(Code::DbUnavailable)) == 0 || !c.first) return std::nullopt;
         for (const auto& h : c.facts.happened)
             if ((h.kind == Happened::Kind::Started || h.kind == Happened::Kind::NewVersion) && h.at + kStartWindow >= *c.first && h.at <= *c.first + kStartWindow)
-                return Draft{ifAll(c, is(Code::DbUnavailable)), {happenedFact(h), firstFact(c), failureFact(c, is(Code::DbUnavailable))}};
+                return Draft{ifAll(c, is(Code::DbUnavailable)), {happenedFact(h), firstFact(c.first), failureFact(c, is(Code::DbUnavailable))}};
         return std::nullopt;
     }},
     {"database_away", "database", "PostgreSQL was stopped or restarting, or had no connection to spare.", postgres, [](const Case& c) -> std::optional<Draft> {
@@ -331,19 +380,22 @@ constexpr auto kHints = std::to_array<Hint>({
     {"cost_budget", "limit", "A budget for storage costs is used up.", [] { return page("Open the budget alerts", "/cost#budget-alerts"); }, saidSo<Code::BudgetPrice>},
 
     {"new_version", "change", "The new version of Vaulthalla: it began shortly after the upgrade.", aroundThen, [](const Case& c) -> std::optional<Draft> {
-        const auto* upgrade = c.before(Happened::Kind::NewVersion, kChangeWindow);
-        if (!upgrade || (c.seen.empty() ? !isOfTheServer(c.facts.finding) : c.failures(isUnexplained) == 0)) return std::nullopt;
+        if (c.seen.empty() && !isOfTheServer(c.facts.finding)) return std::nullopt;
+        const auto upgrade = before(c, Happened::Kind::NewVersion, kChangeWindow, isUnexplained);
+        if (!upgrade) return std::nullopt;
         const bool own = c.all([](const Failure& f) { return f.cause == diag::Cause::VaulthallaBug; });
-        Draft d{own ? Confidence::Likely : Confidence::Possible, {happenedFact(*upgrade), firstFact(c)}};
+        Draft d{own ? ifAllOf(c, *upgrade) : Confidence::Possible, {happenedFact(*upgrade->what), firstFact(upgrade->first)}};
         if (!c.seen.empty()) d.evidence.push_back(failureFact(c, isUnexplained));
         return d;
     }},
     {"setting_changed", "change", "A setting that was changed shortly before.", aroundThen, [](const Case& c) -> std::optional<Draft> {
-        const auto* changed = c.before(Happened::Kind::Setting, kSettingWindow);
-        const auto setting = [](const Failure& f) { return f.cause == diag::Cause::Configuration; };
-        const auto fits = [&](const Failure& f) { return setting(f) || isUnexplained(f); };
-        if (!changed || (c.seen.empty() ? !isStartFinding(c.facts.finding) : c.failures(fits) == 0)) return std::nullopt;
-        Draft d{c.all(setting) ? Confidence::Likely : Confidence::Possible, {happenedFact(*changed), firstFact(c)}};
+        // What a bucket answers is rarely about a setting here, though its cause is one: the provider's, or the API key's.
+        const auto setting = [](const Failure& f) { return f.cause == diag::Cause::Configuration && !atBucket(f); };
+        const auto fits = [](const Failure& f) { return f.cause == diag::Cause::Configuration || isUnexplained(f); };
+        if (c.seen.empty() && !isStartFinding(c.facts.finding)) return std::nullopt;
+        const auto changed = before(c, Happened::Kind::Setting, kSettingWindow, fits);
+        if (!changed) return std::nullopt;
+        Draft d{c.all(setting) ? ifAllOf(c, *changed) : Confidence::Possible, {happenedFact(*changed->what), firstFact(changed->first)}};
         if (!c.seen.empty()) d.evidence.push_back(failureFact(c, fits));
         return d;
     }},
@@ -357,19 +409,20 @@ constexpr auto kHints = std::to_array<Hint>({
     }},
 });
 
-// The line for this vault and this time.
-health::Remedy filled(health::Remedy look, const Case& c) {
+// The line for the vault and the time the evidence is about.
+health::Remedy filled(health::Remedy look, const Case& c, const std::vector<Fact>& evidence) {
     if (!look.shell) return look;
-    const auto vault = !c.mine.empty() ? std::optional(c.mine.front()->vaultId) : [&]() -> std::optional<std::uint64_t> {
-        for (const auto& s : c.seen)
-            if (s.vaultId) return s.vaultId;
-        return std::nullopt;
-    }();
+    std::optional<std::uint64_t> vault, time;
+    for (const auto& fact : evidence) {
+        if (fact.vaultId) vault = fact.vaultId;
+        if (fact.id == "first_failure") time = fact.at;
+    }
+    if (!vault && !c.mine.empty()) vault = c.mine.front()->vaultId;
     const auto fill = [&](const std::string_view hole, const std::optional<std::uint64_t>& with) {
         if (const auto at = look.shell->find(hole); at != std::string::npos && with) look.shell->replace(at, hole.size(), std::to_string(*with));
     };
     fill("<vault>", vault);
-    fill("<time>", c.first);
+    fill("<time>", time ? time : c.first);
     return look;
 }
 
@@ -399,6 +452,21 @@ std::optional<std::uint64_t> firstFailure(const Facts& facts) {
     return first ? first : facts.openedAt;
 }
 
+std::vector<Stretch> stretches(const Facts& facts) {
+    std::vector<Stretch> all;
+    const auto add = [&](const std::uint64_t first) { all.push_back({.since = first > kChangeWindow ? first - kChangeWindow : 0, .until = first + kStartWindow + 1}); };
+    for (const auto& s : caseOf(facts).seen)
+        if (const auto first = beganAt(facts, s)) add(first);
+    if (const auto first = firstFailure(facts)) add(*first);
+    std::ranges::sort(all);
+    std::vector<Stretch> out;
+    for (const auto& s : all) {
+        if (!out.empty() && s.since <= out.back().until) out.back().until = std::max(out.back().until, s.until);
+        else out.push_back(s);
+    }
+    return out;
+}
+
 Answer causesOf(const Facts& facts) {
     const auto c = caseOf(facts);
     Answer out{.missing = facts.missing};
@@ -408,13 +476,19 @@ Answer causesOf(const Facts& facts) {
         auto draft = hint.judge(c);
         if (!draft) continue;
         topics.insert(hint.topic);
+        auto look = filled(hint.look(), c, draft->evidence);
         out.causes.push_back({.id = std::string(hint.id), .words = std::string(hint.words), .confidence = draft->confidence,
-                              .evidence = std::move(draft->evidence), .look = filled(hint.look(), c)});
+                              .evidence = std::move(draft->evidence), .look = std::move(look)});
     }
     std::ranges::stable_sort(out.causes, std::ranges::greater{}, &Cause::confidence);
     if (out.causes.size() > kMostCauses) out.causes.resize(kMostCauses);
-    if (out.causes.empty())
-        out.note = c.seen.empty() || c.failures(is(Code::Unknown)) > 0 ? kTooLittle : kSaysItself;
+    if (out.causes.empty()) {
+        // "No key of this vault was saved elsewhere" is no failure, and leaves nothing to guess. A failure recorded by an older server
+        // has only its message.
+        const bool failed = facts.finding.starts_with("system.storage.sync_") || facts.finding.starts_with("system.operations.");
+        const bool told = !failed && std::ranges::any_of(facts.subjects, [](const auto& s) { return !s.failure && (s.reason || s.detail); });
+        out.note = (c.seen.empty() && !told) || c.failures(is(Code::Unknown)) > 0 ? kTooLittle : kSaysItself;
+    }
     return out;
 }
 

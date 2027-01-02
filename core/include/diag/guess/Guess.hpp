@@ -37,6 +37,8 @@ struct Happened {
     enum class Kind : std::uint8_t { Started, NewVersion, Setting, Credential } kind{};
     std::uint64_t at{};
     std::string what{};                           // data: the versions, or the change as the events say it
+    // What a change is about; neither: the whole server. It explains only what fails there, and only what began to fail after it.
+    std::optional<std::uint64_t> vaultId{}, credentialId{};
 };
 
 struct Seen {
@@ -61,6 +63,7 @@ struct Fact {
     std::string label{};
     std::string value{};                          // data
     std::optional<std::uint64_t> at{};            // epoch seconds
+    std::optional<std::uint64_t> vaultId{};       // whose it is, for the place to look; not told
 };
 
 struct Cause {
@@ -87,6 +90,13 @@ inline constexpr std::uint64_t kStartWindow = 600;
 
 // When the trouble behind the finding began, as far as that was recorded.
 [[nodiscard]] std::optional<std::uint64_t> firstFailure(const Facts& facts);
+// The stretches of time in which something may have brought on one of its failures, without overlaps: of each vault, what came before
+// its own first failure counts, which may be days after that of another.
+struct Stretch {
+    std::uint64_t since{}, until{};
+    auto operator<=>(const Stretch&) const = default;
+};
+[[nodiscard]] std::vector<Stretch> stretches(const Facts& facts);
 // Same facts, same answer, in the same order.
 [[nodiscard]] Answer causesOf(const Facts& facts);
 

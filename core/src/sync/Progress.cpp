@@ -394,7 +394,7 @@ void Pass::removed() const noexcept {
     });
 }
 
-void Pass::finish(std::string status, std::string reason) const noexcept {
+void Pass::finish(std::string status, std::string reason, std::optional<diag::Failure> failure) const noexcept {
     if (!registry_) return;
     registry_->change(id_, [&](auto& slot, auto& running, const auto& now) {
         auto shown = std::move(running.shown);
@@ -404,6 +404,7 @@ void Pass::finish(std::string status, std::string reason) const noexcept {
         shown.ended_at = now.wall;
         shown.status = std::move(status);
         shown.reason = shownError(std::move(reason));
+        shown.failure = std::move(failure);
         shown.moved = shown.done.bytes;
         const bool nothingHappened = shown.status == "success" && shown.total.files == 0 && shown.removals == 0;
         if (nothingHappened) {

@@ -242,11 +242,14 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                     LIMIT $1
                 ) last
             ) r
+            LEFT JOIN LATERAL (
+                SELECT o.timestamp_begin AS begun, o.id FROM sync_event o WHERE o.vault_id = v.id AND o.status = 'success'
+                ORDER BY o.timestamp_begin DESC, o.id DESC LIMIT 1
+            ) ok ON TRUE
             CROSS JOIN LATERAL (
                 SELECT count(*) AS runs, EXTRACT(EPOCH FROM min(e.timestamp_begin))::bigint AS since FROM sync_event e
-                WHERE e.vault_id = v.id AND e.status = 'error'
-                  AND NOT EXISTS (SELECT 1 FROM sync_event ok WHERE ok.vault_id = v.id AND ok.status = 'success'
-                                    AND (ok.timestamp_begin, ok.id) > (e.timestamp_begin, e.id))
+                WHERE e.vault_id = v.id AND e.status = 'error' AND e.timestamp_begin >= COALESCE(ok.begun, '-infinity')
+                  AND (e.timestamp_begin, e.id) > (COALESCE(ok.begun, '-infinity'), COALESCE(ok.id, 0))
             ) streak
             WHERE v.is_active AND v.deleted_at IS NULL AND ($2::integer IS NULL OR v.id = $2) AND r.runs = $1 AND r.failed = r.runs
             ORDER BY v.id
@@ -289,12 +292,16 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                     LIMIT $1
                 ) last
             ) r
+            LEFT JOIN LATERAL (
+                SELECT o.timestamp_begin AS begun, o.id FROM sync_event o
+                WHERE o.vault_id = v.id AND o.remote_id IS NOT DISTINCT FROM b.id AND o.status IN ('success', 'error')
+                ORDER BY o.timestamp_begin DESC, o.id DESC LIMIT 1
+            ) ok ON TRUE
             CROSS JOIN LATERAL (
                 SELECT count(*) AS runs, EXTRACT(EPOCH FROM min(e.timestamp_begin))::bigint AS since FROM sync_event e
                 WHERE e.vault_id = v.id AND e.remote_id IS NOT DISTINCT FROM b.id AND e.status = 'stalled'
-                  AND NOT EXISTS (SELECT 1 FROM sync_event o WHERE o.vault_id = v.id AND o.remote_id IS NOT DISTINCT FROM b.id
-                                    AND o.status IN ('success', 'error')
-                                    AND (o.timestamp_begin, o.id) > (e.timestamp_begin, e.id))
+                  AND e.timestamp_begin >= COALESCE(ok.begun, '-infinity')
+                  AND (e.timestamp_begin, e.id) > (COALESCE(ok.begun, '-infinity'), COALESCE(ok.id, 0))
             ) streak
             WHERE v.is_active AND v.deleted_at IS NULL AND ($2::integer IS NULL OR v.id = $2) AND b.state IN ('active', 'filling') AND r.runs = $1 AND r.stalled = r.runs
             ORDER BY v.id, b.id

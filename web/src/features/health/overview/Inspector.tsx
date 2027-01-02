@@ -11,6 +11,8 @@ import { ChevronRightIcon, CircleCheckIcon } from '@/components/ui/icons'
 import { useHelloCapability } from '@/lib/hello'
 import { CommandCopy } from '@/features/vaults/CommandCopy'
 import { TimeSeriesChart } from '@/features/health/charts'
+import { failureOf } from '@/features/health/failure'
+import { FailureSaid } from '@/features/health/FailureSaid'
 import { FINDINGS_COPY } from '@/features/health/findings/copy'
 import { LATER_COPY as C } from '@/features/health/findings/laterCopy'
 import { limitText, subjectGroups, subjectHref, subjectName, valueText, whyOf, windowText } from '@/features/health/findings/evidence'
@@ -141,6 +143,7 @@ const Body = ({
           <ul className="divide-y divide-line border-y border-line text-sm" data-testid="inspector-subjects">
             {subjectGroups(why.subjects).map((group, i) => {
               const { at, detail } = group[0]
+              const failure = failureOf(group[0].failure)
               return (
                 <li key={i} className="py-2">
                   <div className="flex items-baseline justify-between gap-3">
@@ -160,7 +163,13 @@ const Body = ({
                     </span>
                     {at ? <span className="shrink-0 text-xs text-fg-subtle tabular">{momentText(at)}</span> : null}
                   </div>
-                  {detail ? <p className="mt-0.5 break-words text-fg-muted">{detail}</p> : null}
+                  {failure ? (
+                    <div className="mt-0.5 text-fg-muted">
+                      <FailureSaid failure={failure} line={detail} />
+                    </div>
+                  ) : detail ? (
+                    <p className="mt-0.5 break-words text-fg-muted">{detail}</p>
+                  ) : null}
                 </li>
               )
             })}

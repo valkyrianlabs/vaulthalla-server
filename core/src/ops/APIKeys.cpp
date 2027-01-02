@@ -19,6 +19,7 @@
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/provider/admin/Admin.hpp"
 #include "storage/upstream/Names.hpp"
+#include "sync/Controller.hpp"
 #include "vault/APIKeyManager.hpp"
 
 #include <paths.h>
@@ -318,6 +319,8 @@ APIKeyPtr update(const Actor& actor, const Ref& ref, const Update& req) {
                                                key->id, vaultName, vaultId, e.what());
             }
         }
+        // The next sync is the one that shows whether the new key works: never one of a task that still has the old engine.
+        if (const auto& sync = runtime::Deps::get().syncController) sync->refreshEngines();
     }
     return requireKey(key->id);
 }

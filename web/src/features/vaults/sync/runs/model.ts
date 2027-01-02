@@ -2,7 +2,7 @@
 import type { WsModels } from '@/util/generated/wsContract'
 import type { Tone } from '../../../../lib/tone.ts'
 import { formatBytes, formatDateTime, formatDuration, formatInt, formatTime } from '../../../../lib/format.ts'
-import { stopText } from './stopText.ts'
+import { stopText, whyText } from './stopText.ts'
 
 export type SyncRun = WsModels['SyncRun']
 export type RunState = SyncRun['status'] | 'silent'
@@ -76,8 +76,11 @@ export const reasonOf = (run: SyncRun): string | null => {
   return said ? stopText(said) : null
 }
 
+// The same in a sentence, for a line: the details have both.
+export const whyOf = (run: SyncRun): string | null => whyText(run.failure, run.error_message || run.stall_reason || run.error_code)
+
 // All of it in a line: what a mark is called for somebody who can't see it.
-export const runLabel = (run: SyncRun, now: number): string => [`${RUN_WORD[runState(run, now)]}, ${formatDateTime(run.started_at)}`, lengthText(run, now), amountText(run), reasonOf(run)].filter(Boolean).join(', ')
+export const runLabel = (run: SyncRun, now: number): string => [`${RUN_WORD[runState(run, now)]}, ${formatDateTime(run.started_at)}`, lengthText(run, now), amountText(run), whyOf(run)].filter(Boolean).join(', ')
 
 const sameDay = (a: number, b: number) => new Date(a * 1000).toDateString() === new Date(b * 1000).toDateString()
 

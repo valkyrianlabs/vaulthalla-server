@@ -1184,7 +1184,7 @@ void Cloud::showEnd() const {
     if (!event) return;
     parity::expire(remoteRef());
     live.finish(std::string(Event::toString(event->status)),
-                !event->stall_reason.empty() ? event->stall_reason : event->error_message);
+                 !event->stall_reason.empty() ? event->stall_reason : event->error_message, event->failure);
 }
 
 namespace {

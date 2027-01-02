@@ -18,7 +18,7 @@ import { Panel } from '@/components/ui/Panel'
 import { InlineError, Skeleton } from '@/components/ui/State'
 import { STATS_POLL_MS } from '@/features/vaults/VaultShell'
 import { useNow } from '@/features/vaults/progress/parts'
-import { amountText, dayMarks, lengthText, reasonOf, RUNS_CAPABILITY, RUN_TONE, RUN_WORD, runIn, runLabel, runState, tallies, type RunState, type SyncRun } from '@/features/vaults/sync/runs/model'
+import { amountText, dayMarks, lengthText, RUNS_CAPABILITY, RUN_TONE, RUN_WORD, runIn, runLabel, runState, tallies, type RunState, type SyncRun, whyOf } from '@/features/vaults/sync/runs/model'
 import { RUN_ICON } from '@/features/vaults/sync/runs/icons'
 import type { VaultDetail } from '@/features/vaults/model'
 
@@ -104,7 +104,7 @@ const DAY = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' 
 const Reading = ({ run, now }: { run: SyncRun; now: number }) => {
   const state = runState(run, now)
   const Icon = RUN_ICON[state]
-  const reason = reasonOf(run)
+  const reason = whyOf(run)
   return (
     <div className="mt-2 min-h-[2.75rem] text-sm" data-testid="sync-run-reading">
       <p className="flex flex-wrap items-center gap-x-2 text-fg-muted tabular">
