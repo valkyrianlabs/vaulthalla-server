@@ -296,6 +296,21 @@ TEST_F(EncryptedBucketTest, ManyMissingObjectsArePutBackAndShown) {
     lose(two(files), " --remote aws");
 }
 
+TEST_F(EncryptedBucketTest, WhatWasSentBeforeAKillIsNotSentAgain) {
+    const auto f = vault({"/a.txt", "/b.txt"});
+    const auto sent = [&] { return f.a->history(keyOf(f, "/b.txt")).size(); };
+    ASSERT_EQ(sent(), 1u);
+    sql("DELETE FROM remote_object_index WHERE vault_id = $1 AND object_key = $2", {std::to_string(f.vault), keyOf(f, "/b.txt")});
+    sql("UPDATE remote_object_index SET indexed_at = indexed_at - INTERVAL '1 minute' WHERE vault_id = $1", {f.vault});
+    const auto e = pass(f, "aws");
+    EXPECT_EQ(sent(), 1u);
+    EXPECT_EQ(e->bucket_put_back, 0u) << "nobody changed anything in the bucket";
+    EXPECT_EQ(e->num_ops_total, 0u);
+    const auto row = Index::getFile(refOf(f), keyOf(f, "/b.txt"));
+    ASSERT_TRUE(row);
+    EXPECT_FALSE(row->encryption_iv.empty()) << "the index says which content it is";
+}
+
 // Leaving the bucket has to work as well: its files are here, or named as lost, and the recovery kit still opens the vault.
 TEST_F(EncryptedBucketTest, TheVaultCanLeaveIt) {
     const auto f = vault({"/a.txt", "/cloud.txt", "/there.txt"});

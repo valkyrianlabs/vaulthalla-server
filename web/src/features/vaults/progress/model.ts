@@ -5,7 +5,7 @@ import type { WsModels } from '@/util/generated/wsContract'
 import type { Tone } from '../../../lib/tone.ts'
 import { formatBytes, formatDate, formatInt, formatRelative, formatTime } from '../../../lib/format.ts'
 import { plainError } from '../../../lib/plainError.ts'
-import { stopText } from '../sync/runs/model.ts'
+import { stopText } from '../sync/runs/stopText.ts'
 
 export type VaultProgress = WsModels['SyncVaultProgress']
 export type RemoteProgress = WsModels['SyncRemoteProgress']

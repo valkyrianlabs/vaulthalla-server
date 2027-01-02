@@ -3,7 +3,7 @@
 import { formatDateTime } from '../../lib/format.ts'
 import type { Tone } from '../../lib/tone.ts'
 import type { WsModels } from '@/util/generated/wsContract'
-import { stopText } from './sync/runs/model.ts'
+import { stopText } from './sync/runs/stopText.ts'
 
 export interface SyncTrouble {
   word: string

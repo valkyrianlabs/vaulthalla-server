@@ -9,7 +9,9 @@ import { ChevronDownIcon, CloudIcon, HardDriveIcon, VaultIcon, CheckIcon } from 
 import { FileBrowser } from '@/features/files/FileBrowser'
 import { authSource } from '@/features/files/source'
 import { normalizePath, type Entry } from '@/features/files/entries'
-import { useOpenVaults } from '@/features/vaults/reach'
+import { useOpenVaults, VAULT_POLL_MS, type ReachableVault } from '@/features/vaults/reach'
+import { syncTrouble } from '@/features/vaults/troubles'
+import { SyncTroubleNote, SyncTroubleSince } from '@/features/vaults/SyncTrouble'
 import { CloudFolder, ServerMark } from '@/features/files/server/ServerMark'
 import type { ServerAction } from '@/features/files/server/ServerSpaceDialog'
 import { canStore, commonStore, STORE_NAME } from '@/models/storedWhere'
@@ -44,13 +46,19 @@ export const filesHref = (vaultId: number, path = '/') => {
   return `/files/${vaultId}${encoded ? `/${encoded}` : ''}`
 }
 
+const troubleOf = (v: ReachableVault) => (v.is_active ? syncTrouble(v.sync_state) : null)
+
+// Of the vault's id and name alone: what else is read again of it must not make the browser begin anew.
+const useSource = (id?: number, name?: string) =>
+  useMemo(() => (id === undefined || name === undefined ? null : authSource({ id, name })), [id, name])
+
 export function FilesPage() {
   const router = useRouter()
   const params = useParams<{ slug?: string[] }>()
   const slug = useMemo(() => params.slug ?? [], [params.slug])
   const vaultParam = slug[0] ? Number(slug[0]) : null
   const path = useMemo(() => normalizePath(slug.slice(1).map(s => decodeURIComponent(s)).join('/')), [slug])
-  const vaults = useOpenVaults()
+  const vaults = useOpenVaults(VAULT_POLL_MS)
   const canCreateVault = useCan({ anyOf: ['admin.vaults.self.create', 'admin.vaults.user.create', 'admin.vaults.admin.create'] })
   const [shareTarget, setShareTarget] = useState<Entry | null>(null)
   const [historyTarget, setHistoryTarget] = useState<Entry | null>(null)
@@ -110,7 +118,7 @@ export function FilesPage() {
     }
   }, [vault])
 
-  const source = useMemo(() => (vault ? authSource({ id: vault.id, name: vault.name }) : null), [vault])
+  const source = useSource(vault?.id, vault?.name)
 
   if (vaults.isPending) return <Loading rows={8} className="mt-13" />
   if (vaults.error) return <ErrorState error={vaults.error} onRetry={() => void vaults.refetch()} />
@@ -141,12 +149,16 @@ export function FilesPage() {
     <DropdownMenu
       label="Switch vault"
       align="start"
-      entries={list.map(v => ({
-        key: String(v.id),
-        label: v.name,
-        icon: v.id === vault.id ? CheckIcon : v.type === 's3' ? CloudIcon : HardDriveIcon,
-        onSelect: () => router.push(filesHref(v.id)),
-      }))}
+      entries={list.map(v => {
+        const its = troubleOf(v)
+        return {
+          key: String(v.id),
+          label: v.name,
+          icon: v.id === vault.id ? CheckIcon : v.type === 's3' ? CloudIcon : HardDriveIcon,
+          note: its ? <SyncTroubleNote trouble={its} /> : undefined,
+          onSelect: () => router.push(filesHref(v.id)),
+        }
+      })}
       trigger={
         <Button variant="secondary" size="sm" className="max-w-[14rem]">
           {vault.type === 's3' ? <CloudIcon aria-hidden /> : <HardDriveIcon aria-hidden />}
@@ -159,6 +171,9 @@ export function FilesPage() {
 
   // A protected vault's lock state and "Lock now" (design/core/identity-gates.md); nothing for any other vault.
   const lockState = vault.identity_check.required ? <IdentityLockState check={vault.identity_check} /> : null
+  // Beside the vault's name, which the path says where there is only one.
+  const trouble = troubleOf(vault)
+  const failing = trouble ? <SyncTroubleSince vaultId={vault.id} trouble={trouble} tight={path !== '/'} /> : null
 
   return (
     <>
@@ -167,8 +182,20 @@ export function FilesPage() {
         source={source}
         path={path}
         onNavigate={next => router.push(filesHref(vault.id, next))}
-        leading={list.length > 1 ? switcher : null}
-        status={lockState}
+        leading={
+          list.length > 1 ? (
+            <>
+              {switcher}
+              {failing}
+            </>
+          ) : null
+        }
+        status={
+          <>
+            {list.length > 1 ? null : failing}
+            {lockState}
+          </>
+        }
         onShare={canShare ? setShareTarget : undefined}
         onPack={canShare ? { label: `New ${NAME.one}…`, start: targets => void openPacking(vault.id, targets) } : undefined}
         onRecoveryHistory={setHistoryTarget}

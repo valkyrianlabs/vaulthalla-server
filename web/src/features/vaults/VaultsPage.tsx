@@ -12,10 +12,11 @@ import { PlusIcon, VaultIcon } from '@/components/ui/icons'
 import { useCan } from '@/lib/permissions'
 import { formatDate } from '@/lib/format'
 import { severityTone } from '@/lib/tone'
-import { useCredentials, useStorageOverview, useUserNames, useVaultList, VAULT_CREATE, VAULT_POLL_MS, VAULT_REMOVE } from '@/features/vaults/hooks'
+import { useCredentials, useStorageOverview, useUserNames, useVaultList, VAULT_CREATE, VAULT_POLL_MS, VAULT_REMOVE, VAULT_VIEW } from '@/features/vaults/hooks'
 import { providerLabel, vaultTypeLabel, type VaultRow } from '@/features/vaults/model'
 import { bucketState, vaultBuckets } from '@/models/vaultBuckets'
 import { StorageStatus, UsageCell, VaultGlyph, type BackendEntry } from '@/features/vaults/parts'
+import { ReachedVaults } from '@/features/vaults/ReachedVaults'
 import { SyncTrouble } from '@/features/vaults/SyncTrouble'
 import { syncTrouble } from '@/features/vaults/troubles'
 import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
@@ -28,6 +29,7 @@ const HostedOpaqueVaults = dynamic(() => import('@/features/vaults/opaque/Hosted
 export const VaultsPage = () => {
   // Read again as the storage figures are: whether syncs work changes by itself.
   const vaults = useVaultList(VAULT_POLL_MS)
+  const canView = useCan(VAULT_VIEW) || Boolean(vaults.data?.length)
   const canCreate = useCan(VAULT_CREATE)
   const canRemove = useCan(VAULT_REMOVE)
   const isSuperAdmin = useCan({ superAdmin: true })
@@ -124,7 +126,11 @@ export const VaultsPage = () => {
     <>
       <PageHeader
         title="Vaults"
-        description="Where files live: a directory on this server, encrypted at rest, or an S3 bucket. Open one for its health, access, sharing and sync settings."
+        description={
+          canView ?
+            'Where files live: a directory on this server, encrypted at rest, or an S3 bucket. Open one for its health, access, sharing and sync settings.'
+          : 'The vaults you have access to, and whether their syncs work.'
+        }
         actions={
           canCreate ? (
             <Button asChild variant="primary">
@@ -160,23 +166,28 @@ export const VaultsPage = () => {
               }
             />
           ) : (
-            <div className="panel">
-              <EmptyState
-                icon={VaultIcon}
-                title="No vaults yet"
-                description="A vault is where files live: a directory on this server, or an S3 bucket with an encrypted local cache."
-                action={
-                  canCreate ? (
-                    <Button asChild variant="primary">
-                      <Link href="/vaults/new">
-                        <PlusIcon aria-hidden />
-                        New vault
-                      </Link>
-                    </Button>
-                  ) : undefined
-                }
-              />
-            </div>
+            // The server lists those one may view as an admin: a role can open others all the same.
+            <ReachedVaults
+              empty={
+                <div className="panel">
+                  <EmptyState
+                    icon={VaultIcon}
+                    title="No vaults yet"
+                    description="A vault is where files live: a directory on this server, or an S3 bucket with an encrypted local cache."
+                    action={
+                      canCreate ? (
+                        <Button asChild variant="primary">
+                          <Link href="/vaults/new">
+                            <PlusIcon aria-hidden />
+                            New vault
+                          </Link>
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                </div>
+              }
+            />
           )
         }
       </QueryState>

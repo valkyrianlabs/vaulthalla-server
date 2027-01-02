@@ -4,7 +4,8 @@ import React, { createContext, useContext } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useWs, invalidate } from '@/lib/query'
-import { api } from '@/lib/session'
+import { api, useSession } from '@/lib/session'
+import { useCan } from '@/lib/permissions'
 import { LoadingDetail } from '@/components/ui/LoadingDetail'
 import { BackLink } from '@/components/ui/BackLink'
 import { Button } from '@/components/ui/Button'
@@ -41,6 +42,8 @@ export const useCurrentVault = () => {
 }
 
 export const STATS_POLL_MS = 15_000
+
+const VAULT_STATS = { anyOf: ['admin.vaults.admin.view_stats', 'admin.vaults.user.view_stats'] }
 
 // Backend storage row for one vault (size, quota, backend status); shared by the header and the overview.
 export const useVaultBackend = (vaultId: number) =>
@@ -139,6 +142,9 @@ const VaultHeader = ({ vault }: { vault: VaultDetail }) => {
   const backend = useVaultBackend(vault.id)
   const owner = vault.owner || names.get(vault.owner_id)
   const status = backend.data?.backend_status
+  // Whoever may not read it is refused in a moment: no room is kept for that.
+  const mine = useSession(state => state.user?.id) === vault.owner_id
+  const statusToCome = useCan(VAULT_STATS) || mine
 
   return (
     <header className="flex flex-wrap items-start gap-x-6 gap-y-4">
@@ -160,6 +166,11 @@ const VaultHeader = ({ vault }: { vault: VaultDetail }) => {
               <Badge tone="neutral">Inactive</Badge>
             ) : status ? (
               <StorageStatus status={status} />
+            ) : statusToCome && backend.isPending ? (
+              // As wide as what nearly every vault says: a line more, and the tabs below would move.
+              <span aria-hidden className="skeleton rounded-full">
+                <Badge tone="ok" className="invisible">Storage healthy</Badge>
+              </span>
             ) : (
               <Badge tone="neutral">Active</Badge>
             )}

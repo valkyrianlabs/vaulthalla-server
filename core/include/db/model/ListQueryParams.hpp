@@ -72,12 +72,12 @@ inline std::string appendPaginationAndFilter(const std::string_view base,
         out << " " << to_string(p.direction);
     } else if (defaultSort) out << " ORDER BY " << *defaultSort << " ASC";
 
-    const uint64_t page = std::max<int64_t>(p.page.value_or(1), 1);
-    const uint64_t limit = p.limit.value_or(100);
-    const uint64_t offset = (page - 1) * limit;
-
-    out << " LIMIT " << limit;
-    out << " OFFSET " << offset;
+    // Whoever asks for no page gets every row: a cut nobody asked for reads as "that is all of them".
+    if (p.limit || p.page) {
+        const uint64_t page = std::max<uint64_t>(p.page.value_or(1), 1);
+        const uint64_t limit = p.limit.value_or(100);
+        out << " LIMIT " << limit << " OFFSET " << (page - 1) * limit;
+    }
 
     return out.str();
 }
